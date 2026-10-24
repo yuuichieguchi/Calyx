@@ -20,12 +20,24 @@ struct TabBarContentView: View {
     var onMoveTab: ((Int, Int) -> Void)?
     var onTabRenamed: (() -> Void)?
     var activeGroupID: UUID? = nil
+    var paneLayoutStyle: PaneLayoutStyle = .lines
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var reorderState = TabReorderState()
 
     static let contentBottomInset: CGFloat = 7
     static let barHeight: CGFloat = 38
+    static let horizontalInset: CGFloat = 4
+
+    private var leadingInset: CGFloat {
+        switch paneLayoutStyle {
+        case .lines:
+            return Self.horizontalInset
+        case .cards:
+            return PaneLayoutGeometry.outerInsets(sidebarVisible: false, tabBarVisible: true, style: paneLayoutStyle).left
+        }
+    }
+
     static let newTabButtonSize = CGSize(width: 22.5, height: 19)
 
     var body: some View {
@@ -141,7 +153,8 @@ struct TabBarContentView: View {
             .padding(.horizontal, 8)
             .accessibilityIdentifier(AccessibilityID.TabBar.newTabButton)
         }
-        .padding(.horizontal, 4)
+        .padding(.leading, leadingInset)
+        .padding(.trailing, Self.horizontalInset)
         .frame(height: Self.barHeight)
         .contentShape(Rectangle())
         .modifier(TabBarBackgroundModifier(reduceTransparency: reduceTransparency))

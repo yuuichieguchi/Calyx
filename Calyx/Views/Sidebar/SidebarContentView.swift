@@ -94,6 +94,13 @@ struct SidebarContentView: View {
     private static let linesContentTopPadding: CGFloat = 10
     private static let cardsChangesTopPadding: CGFloat = 1
 
+    private var modeRowInsets: (leading: CGFloat, trailing: CGFloat) {
+        guard let card = PaneLayoutGeometry.sidebarCardInsets(style: paneLayoutStyle) else {
+            return (Self.trailingContentInset, Self.trailingContentInset)
+        }
+        return (card.left, card.right)
+    }
+
     private var changesTopPadding: CGFloat {
         switch paneLayoutStyle {
         case .lines:
@@ -185,7 +192,8 @@ struct SidebarContentView: View {
                 .accessibilityAddTraits(sidebarMode == .agents ? [.isSelected] : [])
                 .accessibilityIdentifier(AccessibilityID.Sidebar.agentModeButton)
             }
-            .padding(.horizontal, Self.trailingContentInset)
+            .padding(.leading, modeRowInsets.leading)
+            .padding(.trailing, modeRowInsets.trailing)
             .padding(.top, 8)
             .opacity(GlassTheme.isInactiveWindowChrome(controlActiveState) ? 0.5 : 1.0)
             .accessibilityElement(children: .contain)

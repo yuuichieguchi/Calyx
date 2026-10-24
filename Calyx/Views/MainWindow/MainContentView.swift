@@ -244,7 +244,8 @@ struct MainContentView: View {
                                         ? { from, to in onMoveTab?(activeGroup!.id, from, to) }
                                         : nil,
                                     onTabRenamed: onTabRenamed,
-                                    activeGroupID: activeGroup?.id
+                                    activeGroupID: activeGroup?.id,
+                                    paneLayoutStyle: paneLayoutStyle
                                 )
                             }
 
