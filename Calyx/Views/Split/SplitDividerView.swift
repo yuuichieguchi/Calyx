@@ -24,21 +24,33 @@ class SplitDividerView: NSView {
     /// splits and to keep existing fixtures working.
     var containingRect: CGRect = .zero
 
+    var showsLine = true {
+        didSet {
+            guard oldValue != showsLine else { return }
+            if showsLine {
+                installGlassHost()
+            } else {
+                glassHost?.removeFromSuperview()
+                glassHost = nil
+            }
+        }
+    }
+
     private var isDragging = false
 
     private let visibleThickness: CGFloat = 1
     private let hitAreaThickness: CGFloat = 7
 
-    private let glassHost: PassThroughHostingView<SplitDividerGlassStrip>
+    private var glassHost: PassThroughHostingView<SplitDividerGlassStrip>?
 
-    init(direction: SplitDirection) {
+    init(direction: SplitDirection, showsLine: Bool = true) {
         self.direction = direction
-        self.glassHost = PassThroughHostingView(rootView: SplitDividerGlassStrip())
+        self.showsLine = showsLine
         super.init(frame: .zero)
         wantsLayer = true
-        addSubview(glassHost)
-        // Expose as splitter to AppKit accessibility so UI tests (and screen
-        // readers) can identify split divider geometry.
+        if showsLine {
+            installGlassHost()
+        }
         setAccessibilityRole(.splitter)
         setAccessibilityElement(true)
     }
@@ -54,8 +66,16 @@ class SplitDividerView: NSView {
 
     override var isFlipped: Bool { true }
 
+    private func installGlassHost() {
+        let host = PassThroughHostingView(rootView: SplitDividerGlassStrip())
+        glassHost = host
+        addSubview(host)
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
+        guard let glassHost else { return }
         switch direction {
         case .horizontal:
             glassHost.frame = CGRect(

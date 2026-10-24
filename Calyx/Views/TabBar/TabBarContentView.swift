@@ -20,9 +20,37 @@ struct TabBarContentView: View {
     var onMoveTab: ((Int, Int) -> Void)?
     var onTabRenamed: (() -> Void)?
     var activeGroupID: UUID? = nil
+    var paneLayoutStyle: PaneLayoutStyle = .lines
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var reorderState = TabReorderState()
+
+    static let barHeight: CGFloat = 38
+    static let horizontalInset: CGFloat = 4
+
+    private var tabRowCenteringTopPadding: CGFloat {
+        Self.rowCenteringTopPadding(style: paneLayoutStyle)
+    }
+
+    static func rowCenteringTopPadding(style: PaneLayoutStyle) -> CGFloat {
+        switch style {
+        case .lines:
+            return 0
+        case .cards:
+            return (SidebarContentView.modeChipCenterY - barHeight / 2) * 2
+        }
+    }
+
+    private var leadingInset: CGFloat {
+        switch paneLayoutStyle {
+        case .lines:
+            return Self.horizontalInset
+        case .cards:
+            return PaneLayoutGeometry.outerInsets(sidebarVisible: false, tabBarVisible: true, style: paneLayoutStyle).left
+        }
+    }
+
+    static let newTabButtonSize = CGSize(width: 22.5, height: 19)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,6 +60,7 @@ struct TabBarContentView: View {
                         ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                             TabItemButton(
                                 tab: tab,
+                                paneLayoutStyle: paneLayoutStyle,
                                 isActive: tab.id == activeTabID,
                                 tabIndex: index,
                                 tabCount: tabs.count,
@@ -120,6 +149,7 @@ struct TabBarContentView: View {
                     reorderState.tabFrames = frames
                 }
             }
+            .padding(.top, tabRowCenteringTopPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
@@ -133,11 +163,14 @@ struct TabBarContentView: View {
                     .font(.caption)
             }
             .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
+            .frame(width: Self.newTabButtonSize.width, height: Self.newTabButtonSize.height)
+            .padding(.top, tabRowCenteringTopPadding)
             .padding(.horizontal, 8)
             .accessibilityIdentifier(AccessibilityID.TabBar.newTabButton)
         }
-        .padding(.horizontal, 4)
-        .frame(height: 38)
+        .padding(.leading, leadingInset)
+        .padding(.trailing, Self.horizontalInset)
+        .frame(height: Self.barHeight)
         .contentShape(Rectangle())
         .modifier(TabBarBackgroundModifier(reduceTransparency: reduceTransparency))
         .clipped(antialiased: false)
@@ -398,6 +431,7 @@ private struct TabBarBackgroundModifier: ViewModifier {
 
 private struct TabItemButton: View {
     let tab: Tab
+    var paneLayoutStyle: PaneLayoutStyle = .lines
     let isActive: Bool
     let tabIndex: Int
     let tabCount: Int
@@ -530,7 +564,7 @@ private struct TabItemButton: View {
                     .accessibilityIdentifier(AccessibilityID.TabBar.tabCloseButton(tab.id))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .modifier(TabPillHeightModifier(style: paneLayoutStyle))
             .frame(minWidth: 72, maxWidth: 180)
             .contentShape(Rectangle())
             .modifier(TabChromeModifier(
@@ -581,5 +615,18 @@ private struct TabItemButton: View {
             return url.host() ?? url.absoluteString
         }
         return "Terminal"
+    }
+}
+
+private struct TabPillHeightModifier: ViewModifier {
+    let style: PaneLayoutStyle
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .lines:
+            content.padding(.vertical, 4)
+        case .cards:
+            content.frame(height: SidebarContentView.modeChipHeight)
+        }
     }
 }

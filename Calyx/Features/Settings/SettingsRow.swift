@@ -18,6 +18,7 @@ enum SettingsRow: String, CaseIterable {
     case glassOpacity
     case glassOpacityCells
     case smoothScrolling
+    case paneCards
     /// Changes-sidebar diffs open in a reusable preview tab (issue #51).
     case gitDiffPreviewTab
     /// Diff layout preference: Automatic / Inline / Side by Side.
@@ -47,7 +48,7 @@ enum SettingsRow: String, CaseIterable {
     var pane: SettingsPane {
         switch self {
         case .themeColorPreset, .themeColorWell, .themeColorHex,
-             .glassOpacity, .glassOpacityCells, .smoothScrolling, .gitDiffPreviewTab,
+             .glassOpacity, .glassOpacityCells, .smoothScrolling, .paneCards, .gitDiffPreviewTab,
              .gitDiffLayout, .gitDiffHideUnchangedRegions, .gitDiffIgnoreTrimWhitespace, .gitDiffOverviewRuler,
              .gitDiffWordWrap,
              .openConfigFileFooter:

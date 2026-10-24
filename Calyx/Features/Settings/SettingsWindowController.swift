@@ -189,6 +189,8 @@ class SettingsWindowController: NSWindowController {
             return SectionHeading(title: "Glass", subtitle: "Controls the transparency of the glass effect.")
         case .smoothScrolling:
             return SectionHeading(title: "Scrolling", subtitle: nil)
+        case .paneCards:
+            return SectionHeading(title: "Panes", subtitle: "Show each pane as a rounded card with a header bar.")
         case .gitDiffPreviewTab:
             return SectionHeading(
                 title: "Changes",
@@ -287,6 +289,8 @@ class SettingsWindowController: NSWindowController {
             return glassOpacityCellsRow()
         case .smoothScrolling:
             return smoothScrollingRow()
+        case .paneCards:
+            return paneCardsRow()
         case .gitDiffPreviewTab:
             return gitDiffPreviewTabRow()
         case .gitDiffLayout:
@@ -382,6 +386,15 @@ class SettingsWindowController: NSWindowController {
         cellsSwitch.target = self
         cellsSwitch.action = #selector(glassOpacityCellsDidChange(_:))
         return controlRow(label: "Apply opacity to cell backgrounds", control: cellsSwitch)
+    }
+
+    private func paneCardsRow() -> NSView {
+        let paneCardsSwitch = NSSwitch()
+        paneCardsSwitch.setAccessibilityIdentifier(AccessibilityID.Settings.paneCardsSwitch)
+        paneCardsSwitch.state = PaneAppearanceSettings.paneCardsEnabled ? .on : .off
+        paneCardsSwitch.target = self
+        paneCardsSwitch.action = #selector(paneCardsDidChange(_:))
+        return controlRow(label: "Pane Cards", control: paneCardsSwitch)
     }
 
     private func smoothScrollingRow() -> NSView {
@@ -771,6 +784,10 @@ class SettingsWindowController: NSWindowController {
     @objc private func glassOpacityCellsDidChange(_ sender: NSSwitch) {
         UserDefaults.standard.set(sender.state == .on, forKey: "terminalGlassOpacityCells")
         applyOpacityToRunningSurfaces()
+    }
+
+    @objc private func paneCardsDidChange(_ sender: NSSwitch) {
+        PaneAppearanceSettings.paneCardsEnabled = sender.state == .on
     }
 
     @objc private func smoothScrollDidChange(_ sender: NSSwitch) {

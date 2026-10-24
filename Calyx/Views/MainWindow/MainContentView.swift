@@ -12,6 +12,7 @@ struct MainContentView: View {
     @Bindable var windowSession: WindowSession
     let commandRegistry: CommandRegistry?
     let splitContainerView: SplitContainerView
+    let paneLayoutStyle: PaneLayoutStyle
     var activeBrowserController: BrowserTabController?
     var activeDiffState: DiffLoadState?
     var activeDiffSource: DiffSource?
@@ -150,6 +151,18 @@ struct MainContentView: View {
     //    `mainContent` unconditionally; only the inset's own (small,
     //    disposable) content is conditional, so `mainContent` never moves
     //    across a branch boundary and its terminal state survives.
+    private func contentCard(tabBarVisible: Bool) -> ContentCardModifier {
+        ContentCardModifier(
+            insets: PaneLayoutGeometry.contentCardInsets(
+                sidebarVisible: windowSession.showSidebar,
+                tabBarVisible: tabBarVisible,
+                style: paneLayoutStyle
+            ),
+            cornerRadius: paneLayoutStyle.cornerRadius,
+            palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground)
+        )
+    }
+
     var body: some View {
         mainContent
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -193,6 +206,8 @@ struct MainContentView: View {
                             onCloseOtherGroups: onCloseOtherGroups,
                             onCloseGroupsBelow: onCloseGroupsBelow,
                             onGroupColorChanged: onGroupColorChanged,
+                            paneLayoutStyle: paneLayoutStyle,
+                            paneCardPalette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
                             onWorkingFileSelected: onWorkingFileSelected,
                             onCommitFileSelected: onCommitFileSelected,
                             onWorkingFileOpenPinned: onWorkingFileOpenPinned,
@@ -241,7 +256,8 @@ struct MainContentView: View {
                                         ? { from, to in onMoveTab?(activeGroup!.id, from, to) }
                                         : nil,
                                     onTabRenamed: onTabRenamed,
-                                    activeGroupID: activeGroup?.id
+                                    activeGroupID: activeGroup?.id,
+                                    paneLayoutStyle: paneLayoutStyle
                                 )
                             }
 
@@ -286,16 +302,25 @@ struct MainContentView: View {
                                         }
                                     }
                                 }
+                                .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier(AccessibilityID.Diff.container)
                             } else if let browserController = activeBrowserController {
                                 BrowserContainerView(controller: browserController)
+                                    .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
                             } else {
                                 VStack(spacing: 0) {
                                     TerminalContainerView(
                                         splitContainerView: splitContainerView,
                                         reduceTransparency: reduceTransparency,
-                                        glassOpacity: glassOpacity
+                                        glassOpacity: glassOpacity,
+                                        contentInsets: PaneLayoutGeometry.outerInsets(
+                                            sidebarVisible: windowSession.showSidebar,
+                                            tabBarVisible: !activeTabs.isEmpty,
+                                            style: paneLayoutStyle
+                                        ),
+                                        palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
+                                        paneLayoutStyle: paneLayoutStyle
                                     )
                                     .onDrop(of: [.fileURL], delegate: TerminalDropDelegate(splitContainerView: splitContainerView))
                                     .layoutPriority(1)
@@ -525,12 +550,18 @@ struct TerminalContainerView: NSViewRepresentable {
     let splitContainerView: SplitContainerView
     let reduceTransparency: Bool
     let glassOpacity: Double
+    var contentInsets: NSEdgeInsets = NSEdgeInsetsZero
+    var palette: PaneCardPalette = .initial
+    var paneLayoutStyle: PaneLayoutStyle = .lines
 
     func makeNSView(context: Context) -> NSView {
         TerminalGlassHostView(
             splitContainerView: splitContainerView,
             reduceTransparency: reduceTransparency,
-            glassOpacity: glassOpacity
+            glassOpacity: glassOpacity,
+            contentInsets: contentInsets,
+            palette: palette,
+            paneLayoutStyle: paneLayoutStyle
         )
     }
 
@@ -539,7 +570,10 @@ struct TerminalContainerView: NSViewRepresentable {
         host.update(
             splitContainerView: splitContainerView,
             reduceTransparency: reduceTransparency,
-            glassOpacity: glassOpacity
+            glassOpacity: glassOpacity,
+            contentInsets: contentInsets,
+            palette: palette,
+            paneLayoutStyle: paneLayoutStyle
         )
     }
 }
@@ -547,14 +581,24 @@ struct TerminalContainerView: NSViewRepresentable {
 @MainActor
 private final class TerminalGlassHostView: NSView {
 
-    init(splitContainerView: SplitContainerView, reduceTransparency: Bool, glassOpacity: Double) {
+    init(
+        splitContainerView: SplitContainerView,
+        reduceTransparency: Bool,
+        glassOpacity: Double,
+        contentInsets: NSEdgeInsets,
+        palette: PaneCardPalette,
+        paneLayoutStyle: PaneLayoutStyle
+    ) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         update(
             splitContainerView: splitContainerView,
             reduceTransparency: reduceTransparency,
-            glassOpacity: glassOpacity
+            glassOpacity: glassOpacity,
+            contentInsets: contentInsets,
+            palette: palette,
+            paneLayoutStyle: paneLayoutStyle
         )
     }
 
@@ -563,7 +607,16 @@ private final class TerminalGlassHostView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    func update(splitContainerView: SplitContainerView, reduceTransparency: Bool, glassOpacity: Double) {
+    func update(
+        splitContainerView: SplitContainerView,
+        reduceTransparency: Bool,
+        glassOpacity: Double,
+        contentInsets: NSEdgeInsets,
+        palette: PaneCardPalette,
+        paneLayoutStyle: PaneLayoutStyle
+    ) {
+        splitContainerView.apply(style: paneLayoutStyle, contentInsets: contentInsets)
+        splitContainerView.palette = palette
         if splitContainerView.superview !== self {
             splitContainerView.removeFromSuperview()
             splitContainerView.translatesAutoresizingMaskIntoConstraints = false
@@ -619,5 +672,26 @@ struct TerminalDropDelegate: DropDelegate {
             }
         }
         return true
+    }
+}
+
+private struct ContentCardModifier: ViewModifier {
+    let insets: NSEdgeInsets?
+    let cornerRadius: CGFloat
+    let palette: PaneCardPalette
+
+    func body(content: Content) -> some View {
+        if let insets {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        } else {
+            content
+        }
     }
 }

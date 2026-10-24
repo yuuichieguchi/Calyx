@@ -1088,8 +1088,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         guard let window = self.window,
               let contentView = window.contentView else { return }
 
-        // Create the split container (shared across tabs — we swap its tree)
-        let container = SplitContainerView(registry: SurfaceRegistry())
+        let container = SplitContainerView(registry: SurfaceRegistry(), style: PaneAppearanceSettings.layoutStyle)
         container.onTargetRatioChange = { [weak self] firstChildID, secondChildID, targetRatio, direction, splitRect in
             self?.handleDividerDrag(
                 firstChildFirstLeafID: firstChildID,
@@ -1103,6 +1102,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             self?.activeTab?.splitTree.focusedLeafID = leafID
             self?.requestSave()
         }
+        container.onPaneHeaderAction = { [weak self] leafID, action in
+            self?.handlePaneHeaderAction(action, leafID: leafID)
+        }
         self.splitContainerView = container
 
         let mainContent = buildMainContentView()
@@ -1111,11 +1113,6 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         hosting.autoresizingMask = [.width, .height]
         contentView.addSubview(hosting)
         self.hostingView = hosting
-
-        // The AppKit side installs no titlebar material of its own: CalyxWindow already
-        // makes the window transparent (titlebarAppearsTransparent, isOpaque = false,
-        // .fullSizeContentView), and MainContentView's root glass sheet (a .background
-        // with .ignoresSafeArea()) supplies the fill under the titlebar strip.
     }
 
     /// `host` (remote sessions): threaded straight into
@@ -1550,6 +1547,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             windowSession: windowSession,
             commandRegistry: commandRegistry,
             splitContainerView: splitContainerView ?? SplitContainerView(registry: SurfaceRegistry()),
+            paneLayoutStyle: PaneAppearanceSettings.layoutStyle,
             activeBrowserController: activeBrowserController,
             activeDiffState: activeDiffState,
             activeDiffSource: activeDiffSource,
@@ -1738,7 +1736,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         if let container = splitContainerView {
             container.updateRegistry(tab.registry)
         } else {
-            let container = SplitContainerView(registry: tab.registry)
+            let container = SplitContainerView(registry: tab.registry, style: PaneAppearanceSettings.layoutStyle)
             container.onTargetRatioChange = { [weak self] firstChildID, secondChildID, targetRatio, direction, splitRect in
                 self?.handleDividerDrag(
                     firstChildFirstLeafID: firstChildID,
@@ -1751,6 +1749,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             container.onActiveLeafChange = { [weak self] leafID in
                 self?.activeTab?.splitTree.focusedLeafID = leafID
                 self?.requestSave()
+            }
+            container.onPaneHeaderAction = { [weak self] leafID, action in
+                self?.handlePaneHeaderAction(action, leafID: leafID)
             }
             self.splitContainerView = container
         }
@@ -2971,6 +2972,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                            name: .ghosttyResetWindowSize, object: nil)
         center.addObserver(self, selector: #selector(handleDiffLayoutSettingChanged(_:)),
                            name: .diffLayoutSettingChanged, object: nil)
+        center.addObserver(self, selector: #selector(handlePaneAppearanceSettingChanged(_:)),
+                           name: .paneAppearanceSettingChanged, object: nil)
         // GHOSTTY_ACTION_PROMPT_TITLE (GitHub issue #42): needs the same
         // explicit observer as the two batches above -- see "MARK: -
         // Prompt Title" below.
@@ -4764,6 +4767,34 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             window?.makeFirstResponder(view)
         }
         requestSave()
+    }
+
+    func handlePaneHeaderAction(_ action: PaneHeaderAction, leafID: UUID) {
+        guard let tab = activeTab, let surfaceView = tab.registry.view(for: leafID) else { return }
+        switch action {
+        case .splitRight:
+            surfaceView.splitRight(self)
+        case .splitDown:
+            surfaceView.splitDown(self)
+        case .toggleZoom:
+            processToggleSplitZoom(surfaceView: surfaceView)
+        case .close:
+            tab.registry.controller(for: leafID)?.requestClose()
+        }
+    }
+
+    @objc private func handlePaneAppearanceSettingChanged(_ notification: Notification) {
+        guard notification.userInfo?[PaneAppearanceSettings.changedKeyUserInfoKey] as? String == PaneAppearanceSettings.paneCardsKey else { return }
+        let style = PaneAppearanceSettings.layoutStyle
+        splitContainerView?.apply(
+            style: style,
+            contentInsets: PaneLayoutGeometry.outerInsets(
+                sidebarVisible: windowSession.showSidebar,
+                tabBarVisible: !(windowSession.activeGroup?.tabs ?? []).isEmpty,
+                style: style
+            )
+        )
+        refreshHostingView()
     }
 
     /// `handleToggleSplitZoomNotification`'s own receiver half. Extracts
