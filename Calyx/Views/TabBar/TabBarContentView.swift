@@ -29,6 +29,15 @@ struct TabBarContentView: View {
     static let barHeight: CGFloat = 38
     static let horizontalInset: CGFloat = 4
 
+    private var tabRowCenteringTopPadding: CGFloat {
+        switch paneLayoutStyle {
+        case .lines:
+            return 0
+        case .cards:
+            return (SidebarContentView.modeChipCenterY - Self.barHeight / 2) * 2
+        }
+    }
+
     private var leadingInset: CGFloat {
         switch paneLayoutStyle {
         case .lines:
@@ -48,6 +57,7 @@ struct TabBarContentView: View {
                         ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                             TabItemButton(
                                 tab: tab,
+                                paneLayoutStyle: paneLayoutStyle,
                                 isActive: tab.id == activeTabID,
                                 tabIndex: index,
                                 tabCount: tabs.count,
@@ -136,6 +146,7 @@ struct TabBarContentView: View {
                     reorderState.tabFrames = frames
                 }
             }
+            .padding(.top, tabRowCenteringTopPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
@@ -416,6 +427,7 @@ private struct TabBarBackgroundModifier: ViewModifier {
 
 private struct TabItemButton: View {
     let tab: Tab
+    var paneLayoutStyle: PaneLayoutStyle = .lines
     let isActive: Bool
     let tabIndex: Int
     let tabCount: Int
@@ -548,7 +560,7 @@ private struct TabItemButton: View {
                     .accessibilityIdentifier(AccessibilityID.TabBar.tabCloseButton(tab.id))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .modifier(TabPillHeightModifier(style: paneLayoutStyle))
             .frame(minWidth: 72, maxWidth: 180)
             .contentShape(Rectangle())
             .modifier(TabChromeModifier(
@@ -599,5 +611,18 @@ private struct TabItemButton: View {
             return url.host() ?? url.absoluteString
         }
         return "Terminal"
+    }
+}
+
+private struct TabPillHeightModifier: ViewModifier {
+    let style: PaneLayoutStyle
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .lines:
+            content.padding(.vertical, 4)
+        case .cards:
+            content.frame(height: SidebarContentView.modeChipHeight)
+        }
     }
 }

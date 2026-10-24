@@ -91,6 +91,16 @@ struct SidebarContentView: View {
     }
 
     static let trailingContentInset: CGFloat = 12
+    static let modeChipFontSize: CGFloat = 12
+    static let modeChipVerticalPadding: CGFloat = 6
+    static let modeRowTopPadding: CGFloat = 8
+
+    static var modeChipHeight: CGFloat {
+        let font = NSFont.systemFont(ofSize: modeChipFontSize, weight: .medium)
+        return ceil(font.ascender - font.descender + font.leading) + modeChipVerticalPadding * 2
+    }
+
+    static var modeChipCenterY: CGFloat { modeRowTopPadding + modeChipHeight / 2 }
     private static let linesContentTopPadding: CGFloat = 10
     private static let cardsChangesTopPadding: CGFloat = 1
 
@@ -119,13 +129,13 @@ struct SidebarContentView: View {
                     }
                 } label: {
                     Text("Tabs")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, Self.modeChipVerticalPadding)
                         .background {
                             if sidebarMode == .tabs {
                                 Color.clear
@@ -145,13 +155,13 @@ struct SidebarContentView: View {
                     }
                 } label: {
                     Text("Changes")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, Self.modeChipVerticalPadding)
                         .background {
                             if sidebarMode == .changes {
                                 Color.clear
@@ -171,13 +181,13 @@ struct SidebarContentView: View {
                     }
                 } label: {
                     Text("Agents")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, Self.modeChipVerticalPadding)
                         .background {
                             if sidebarMode == .agents {
                                 Color.clear
@@ -194,7 +204,7 @@ struct SidebarContentView: View {
             }
             .padding(.leading, modeRowInsets.leading)
             .padding(.trailing, modeRowInsets.trailing)
-            .padding(.top, 8)
+            .padding(.top, Self.modeRowTopPadding)
             .opacity(GlassTheme.isInactiveWindowChrome(controlActiveState) ? 0.5 : 1.0)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sidebar mode")
