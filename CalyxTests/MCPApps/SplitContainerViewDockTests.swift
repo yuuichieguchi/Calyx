@@ -1,39 +1,9 @@
-//
-//  SplitContainerViewDockTests.swift
-//  CalyxTests
-//
-//  Inline MCP Apps placement (plan §7) attaches a dock NSView to a
-//  specific split leaf, alongside its terminal SurfaceScrollView wrapper.
-//  Mirrors SplitContainerViewZoomTests.swift's fixture shape
-//  (Fixture / makeFixture() / registerLeaf(_:in:)) rather than sharing
-//  code cross-file, matching this codebase's established per-file
-//  fixture-duplication convention.
-//
-//  Coverage: the dock survives a tab switch (updateRegistry), is hidden
-//  (not destroyed) while a DIFFERENT leaf is zoomed, is reaped (detached,
-//  the same NSView instance retained) when its leaf temporarily leaves
-//  the tree, and fullscreen hides the terminal wrapper without zeroing
-//  its frame (so un-fullscreening doesn't need a relayout to recover
-//  geometry). Fullscreen is kept while the leaf is out of the tree.
-//
-//  Side-by-side placement (K55): the dock sits to the right of its leaf's
-//  terminal with a split divider between them. The default dock width is
-//  40% of the leaf width; dragging the divider sets the leaf's dock width,
-//  which is kept through re-layouts, tab switches, parking and view
-//  changes, and dropped when the dock is detached. The dock is bounded
-//  like a split pane (K67): for a leaf width W each side keeps at least
-//  max(50pt, 0.1 * W) (0.1 * W when W < 2 * 50 + 1), and at least 6pt so
-//  the dock divider's hit area stays clear of a neighbouring split
-//  divider's (K71), and the dock shows at every leaf width.
-//
-
 import AppKit
 import XCTest
 @testable import Calyx
 
 @MainActor
 final class SplitContainerViewDockTests: XCTestCase {
-
     private static let standardBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
 
     private struct Fixture {
@@ -67,8 +37,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         return SplitTree(root: root, focusedLeafID: first, zoomedLeafID: zoomed)
     }
 
-    // MARK: - Basic attach
-
     func test_attachDock_installsDockViewAsSubview() {
         let fixture = makeFixture()
         let leafID = UUID()
@@ -82,8 +50,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertEqual(fixture.container.dockView(forLeaf: leafID), dock)
     }
 
-    // MARK: - Re-attached after updateRegistry (tab switch)
-
     func test_dockReattached_afterUpdateRegistry_survivesTabSwitch() {
         let fixture = makeFixture()
         let leafID = UUID()
@@ -92,7 +58,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         let dock = NSView()
         fixture.container.attachDock(dock, toLeaf: leafID)
 
-        // Tab switch: a fresh registry for the same leaf id.
         let newRegistry = SurfaceRegistry()
         let newView = SurfaceView(frame: .zero)
         newRegistry._testInsert(view: newView, id: leafID)
@@ -103,8 +68,6 @@ final class SplitContainerViewDockTests: XCTestCase {
             "the same dock NSView instance must still be attached to its leaf after a tab switch")
         XCTAssertTrue(dock.isDescendant(of: fixture.container))
     }
-
-    // MARK: - Hidden (not destroyed) when another leaf is zoomed
 
     func test_dockHidden_whenAnotherLeafIsZoomed() {
         let fixture = makeFixture()
@@ -137,8 +100,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertFalse(dock.isHidden)
     }
 
-    // MARK: - Reaped (detached, not destroyed) when its leaf leaves the tree
-
     func test_dockReaped_notDestroyed_whenLeafLeavesTree() {
         let fixture = makeFixture()
         let leafA = UUID()
@@ -149,15 +110,11 @@ final class SplitContainerViewDockTests: XCTestCase {
         let dock = NSView()
         fixture.container.attachDock(dock, toLeaf: leafA)
 
-        // leafA leaves the tree (e.g. its split closed).
         fixture.container.updateLayout(tree: singleLeafTree(leafB))
 
         XCTAssertNil(fixture.container.dockView(forLeaf: leafA))
         XCTAssertFalse(dock.isDescendant(of: fixture.container), "a reaped dock must be detached from the view hierarchy")
 
-        // The SAME NSView instance is still usable: re-attaching it to a
-        // leaf that returns to the tree must not require constructing a
-        // new WKWebView-backed dock.
         registerLeaf(leafA, in: fixture.registry)
         fixture.container.updateLayout(tree: twoLeafTree(first: leafA, second: leafB, zoomed: nil))
         fixture.container.attachDock(dock, toLeaf: leafA)
@@ -166,26 +123,24 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertTrue(dock.isDescendant(of: fixture.container))
     }
 
-    // MARK: - Fullscreen hides wrappers without zeroing frames
-
     func test_fullscreen_hidesTerminalWrapper_withoutZeroingItsFrame() {
         let fixture = makeFixture()
         let leafID = UUID()
         registerLeaf(leafID, in: fixture.registry)
         fixture.container.updateLayout(tree: singleLeafTree(leafID))
-        let wrapperBefore = fixture.registry.view(for: leafID).flatMap { view -> SurfaceScrollView? in
-            fixture.container.subviews.compactMap { $0 as? SurfaceScrollView }.first { $0.surfaceView === view }
+        let cardBefore = fixture.registry.view(for: leafID).flatMap { view -> PaneCardView? in
+            fixture.container.subviews.compactMap { $0 as? PaneCardView }.first { $0.scrollWrapper.surfaceView === view }
         }
-        let frameBefore = wrapperBefore?.frame ?? .zero
+        let frameBefore = cardBefore?.frame ?? .zero
         XCTAssertNotEqual(frameBefore, .zero, "precondition: the wrapper has a real, non-zero frame before fullscreen")
 
         fixture.container.setFullscreen(true, forLeaf: leafID)
 
-        let wrapperAfter = fixture.registry.view(for: leafID).flatMap { view -> SurfaceScrollView? in
-            fixture.container.subviews.compactMap { $0 as? SurfaceScrollView }.first { $0.surfaceView === view }
+        let cardAfter = fixture.registry.view(for: leafID).flatMap { view -> PaneCardView? in
+            fixture.container.subviews.compactMap { $0 as? PaneCardView }.first { $0.scrollWrapper.surfaceView === view }
         }
-        XCTAssertTrue(wrapperAfter?.isHidden ?? false, "entering fullscreen must hide the terminal wrapper")
-        XCTAssertEqual(wrapperAfter?.frame, frameBefore, "fullscreen must hide the wrapper WITHOUT zeroing its frame")
+        XCTAssertTrue(cardAfter?.isHidden ?? false, "entering fullscreen must hide the terminal wrapper")
+        XCTAssertEqual(cardAfter?.frame, frameBefore, "fullscreen must hide the wrapper WITHOUT zeroing its frame")
     }
 
     func test_exitingFullscreen_unhidesTerminalWrapper() {
@@ -197,13 +152,11 @@ final class SplitContainerViewDockTests: XCTestCase {
 
         fixture.container.setFullscreen(false, forLeaf: leafID)
 
-        let wrapper = fixture.registry.view(for: leafID).flatMap { view -> SurfaceScrollView? in
-            fixture.container.subviews.compactMap { $0 as? SurfaceScrollView }.first { $0.surfaceView === view }
+        let card = fixture.registry.view(for: leafID).flatMap { view -> PaneCardView? in
+            fixture.container.subviews.compactMap { $0 as? PaneCardView }.first { $0.scrollWrapper.surfaceView === view }
         }
-        XCTAssertFalse(wrapper?.isHidden ?? true)
+        XCTAssertFalse(card?.isHidden ?? true)
     }
-
-    // MARK: - Fullscreen survives the leaf leaving and returning
 
     func test_fullscreen_isKept_whenTheLeafLeavesTheTreeAndReturns() {
         let fixture = makeFixture()
@@ -222,30 +175,27 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertEqual(fixture.container.dockView(forLeaf: leafA), dock)
         XCTAssertFalse(dock.isHidden)
         XCTAssertEqual(dock.frame, fixture.container.bounds, "the returning leaf's dock still covers the container")
-        let wrappers = fixture.container.subviews.compactMap { $0 as? SurfaceScrollView }
-        XCTAssertFalse(wrappers.isEmpty)
-        XCTAssertTrue(wrappers.allSatisfy(\.isHidden), "the terminals stay hidden while the view is fullscreen")
+        let cards = fixture.container.subviews.compactMap { $0 as? PaneCardView }
+        XCTAssertFalse(cards.isEmpty)
+        XCTAssertTrue(cards.allSatisfy(\.isHidden), "the terminals stay hidden while the view is fullscreen")
     }
 
-    // MARK: - Side by side (K55)
-
-    private func wrapper(for leafID: UUID, in fixture: Fixture) -> SurfaceScrollView? {
+    private func card(for leafID: UUID, in fixture: Fixture) -> PaneCardView? {
         let view = fixture.registry.view(for: leafID)
-        return fixture.container.subviews.compactMap { $0 as? SurfaceScrollView }.first { $0.surfaceView === view }
+        return fixture.container.subviews.compactMap { $0 as? PaneCardView }.first { $0.scrollWrapper.surfaceView === view }
     }
 
-    /// The split dividers whose hit frame covers the gap between `wrapper` and `dock`.
-    private func dockDividers(in fixture: Fixture, wrapper: NSView, dock: NSView) -> [SplitDividerView] {
+    private func dockDividers(in fixture: Fixture, card: NSView, dock: NSView) -> [SplitDividerView] {
         fixture.container.subviews.compactMap { $0 as? SplitDividerView }.filter {
-            !$0.isHidden && $0.frame.minX <= wrapper.frame.maxX && $0.frame.maxX >= dock.frame.minX
+            !$0.isHidden && $0.frame.minX <= card.frame.maxX && $0.frame.maxX >= dock.frame.minX
                 && $0.frame.minY == dock.frame.minY && $0.frame.height == dock.frame.height
         }
     }
 
     private func dockDivider(in fixture: Fixture, leafID: UUID) throws -> SplitDividerView {
-        let wrapper = try XCTUnwrap(wrapper(for: leafID, in: fixture))
+        let card = try XCTUnwrap(card(for: leafID, in: fixture))
         let dock = try XCTUnwrap(fixture.container.dockView(forLeaf: leafID))
-        return try XCTUnwrap(dockDividers(in: fixture, wrapper: wrapper, dock: dock).first, "a divider sits between the terminal and the dock")
+        return try XCTUnwrap(dockDividers(in: fixture, card: card, dock: dock).first, "a divider sits between the terminal and the dock")
     }
 
     func test_dock_sitsRightOfTheTerminal_atTheDefault40PercentWidth() throws {
@@ -257,9 +207,9 @@ final class SplitContainerViewDockTests: XCTestCase {
 
         fixture.container.attachDock(dock, toLeaf: leafID)
 
-        let wrapper = try XCTUnwrap(wrapper(for: leafID, in: fixture))
+        let card = try XCTUnwrap(card(for: leafID, in: fixture))
         XCTAssertEqual(dock.frame, CGRect(x: 480, y: 0, width: 320, height: 600), "40% of 800 on the right, full height")
-        XCTAssertEqual(wrapper.frame, CGRect(x: 0, y: 0, width: 479, height: 600), "the terminal keeps the left side")
+        XCTAssertEqual(card.frame, CGRect(x: 0, y: 0, width: 479, height: 600), "the terminal keeps the left side")
     }
 
     func test_dockDivider_isASplitDividerBetweenTheTerminalAndTheDock() throws {
@@ -275,9 +225,9 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertTrue(divider.frame.contains(NSPoint(x: 479.5, y: 300)), "the divider covers the 1pt gap")
         let subviews = fixture.container.subviews
         let dividerIndex = try XCTUnwrap(subviews.firstIndex(of: divider))
-        let wrapperIndex = try XCTUnwrap(subviews.firstIndex { $0 === self.wrapper(for: leafID, in: fixture) })
+        let cardIndex = try XCTUnwrap(subviews.firstIndex { $0 === self.card(for: leafID, in: fixture) })
         let dockIndex = try XCTUnwrap(subviews.firstIndex { $0 === fixture.container.dockView(forLeaf: leafID) })
-        XCTAssertGreaterThan(dividerIndex, wrapperIndex, "the divider's hit area is above the terminal")
+        XCTAssertGreaterThan(dividerIndex, cardIndex, "the divider's hit area is above the terminal")
         XCTAssertGreaterThan(dividerIndex, dockIndex, "the divider's hit area is above the dock")
     }
 
@@ -301,12 +251,12 @@ final class SplitContainerViewDockTests: XCTestCase {
 
         fixture.container.attachDock(dock, toLeaf: leafA)
 
-        let wrapperA = try XCTUnwrap(wrapper(for: leafA, in: fixture))
-        let wrapperB = try XCTUnwrap(wrapper(for: leafB, in: fixture))
-        XCTAssertEqual(wrapperA.frame.minX, 0)
+        let cardA = try XCTUnwrap(card(for: leafA, in: fixture))
+        let cardB = try XCTUnwrap(card(for: leafB, in: fixture))
+        XCTAssertEqual(cardA.frame.minX, 0)
         XCTAssertEqual(dock.frame.width, 399.5 * 0.4, accuracy: 0.01, "40% of leaf A's 399.5pt")
         XCTAssertEqual(dock.frame.maxX, 399.5, accuracy: 0.01, "the dock ends where leaf A ends")
-        XCTAssertEqual(wrapperB.frame.minX, 400.5, accuracy: 0.01, "leaf B is untouched")
+        XCTAssertEqual(cardB.frame.minX, 400.5, accuracy: 0.01, "leaf B is untouched")
     }
 
     func test_draggingTheDockDivider_setsTheDockWidth() throws {
@@ -319,9 +269,9 @@ final class SplitContainerViewDockTests: XCTestCase {
 
         try dockDivider(in: fixture, leafID: leafID)._testSimulateDrag(toSuperviewPoint: NSPoint(x: 600, y: 300))
 
-        let wrapper = try XCTUnwrap(wrapper(for: leafID, in: fixture))
+        let card = try XCTUnwrap(card(for: leafID, in: fixture))
         XCTAssertEqual(dock.frame, CGRect(x: 600, y: 0, width: 200, height: 600), "the dock's left edge follows the cursor")
-        XCTAssertEqual(wrapper.frame, CGRect(x: 0, y: 0, width: 599, height: 600))
+        XCTAssertEqual(card.frame, CGRect(x: 0, y: 0, width: 599, height: 600))
     }
 
     func test_draggingTheDockDivider_isHonoredUntilTheTerminalKeepsTenPercent() throws {
@@ -339,8 +289,8 @@ final class SplitContainerViewDockTests: XCTestCase {
 
         divider._testSimulateDrag(toSuperviewPoint: NSPoint(x: 20, y: 300))
         XCTAssertEqual(dock.frame.width, 719, accuracy: 0.01, "a drag past the limit stops there")
-        let wrapper = try XCTUnwrap(wrapper(for: leafID, in: fixture))
-        XCTAssertEqual(wrapper.frame.width, 80, accuracy: 0.01)
+        let card = try XCTUnwrap(card(for: leafID, in: fixture))
+        XCTAssertEqual(card.frame.width, 80, accuracy: 0.01)
     }
 
     func test_draggedWidth_persistsAcrossTreeChangesAndContainerResizes() throws {
@@ -399,8 +349,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         XCTAssertEqual(dock.frame.width, 100, accuracy: 0.01, "the stored 80pt is raised to 0.1 * 1000")
     }
 
-    // MARK: - Bounded like a split pane (K67)
-
     func test_dockStaysVisible_afterASplitNarrowsTheLeafTo400pt() throws {
         let fixture = makeFixture()
         let leafA = UUID()
@@ -411,7 +359,6 @@ final class SplitContainerViewDockTests: XCTestCase {
         let dock = NSView()
         fixture.container.attachDock(dock, toLeaf: leafA)
 
-        // pane_split direction right: leaf A becomes the left 399.5pt.
         fixture.container.updateLayout(tree: twoLeafTree(first: leafA, second: leafB, zoomed: nil))
 
         XCTAssertFalse(dock.isHidden)
@@ -432,14 +379,13 @@ final class SplitContainerViewDockTests: XCTestCase {
         try dockDivider(in: fixture, leafID: leafA)._testSimulateDrag(toSuperviewPoint: NSPoint(x: 500, y: 300))
         XCTAssertEqual(dock.frame.width, 300, accuracy: 0.01, "precondition: a dragged width")
 
-        // A 400pt container split in two: leaf A is the left 199.5pt.
         fixture.container.setFrameSize(NSSize(width: 400, height: 600))
         fixture.container.updateLayout(tree: twoLeafTree(first: leafA, second: leafB, zoomed: nil))
 
         XCTAssertFalse(dock.isHidden)
-        let wrapper = try XCTUnwrap(wrapper(for: leafA, in: fixture))
+        let card = try XCTUnwrap(card(for: leafA, in: fixture))
         XCTAssertEqual(dock.frame.width, 199.5 - 1 - 50, accuracy: 0.01, "the dragged 300pt is capped so the terminal keeps 50pt")
-        XCTAssertEqual(wrapper.frame.width, 50, accuracy: 0.01)
+        XCTAssertEqual(card.frame.width, 50, accuracy: 0.01)
         XCTAssertEqual(dock.frame.maxX, 199.5, accuracy: 0.01)
         XCTAssertNoThrow(try dockDivider(in: fixture, leafID: leafA), "the divider stays")
 
@@ -458,11 +404,10 @@ final class SplitContainerViewDockTests: XCTestCase {
         let dock = NSView()
         fixture.container.attachDock(dock, toLeaf: leafA)
         let divider = try dockDivider(in: fixture, leafID: leafA)
-        let wrapper = try XCTUnwrap(wrapper(for: leafA, in: fixture))
+        let card = try XCTUnwrap(card(for: leafA, in: fixture))
 
-        // Leaf A is 399.5pt: each side keeps max(50, 39.95) = 50pt.
         divider._testSimulateDrag(toSuperviewPoint: NSPoint(x: 0, y: 300))
-        XCTAssertEqual(wrapper.frame.width, 50, accuracy: 0.01)
+        XCTAssertEqual(card.frame.width, 50, accuracy: 0.01)
         XCTAssertEqual(dock.frame.width, 399.5 - 1 - 50, accuracy: 0.01)
 
         divider._testSimulateDrag(toSuperviewPoint: NSPoint(x: 600, y: 300))
@@ -473,7 +418,6 @@ final class SplitContainerViewDockTests: XCTestCase {
 
     func test_dragLimitsInA50ptSplitLeaf_keepTheDividerHitAreasApart() throws {
         let fixture = makeFixture()
-        // (101 - 1) / 2: two 50pt leaves with a split divider at x = 50.
         fixture.container.setFrameSize(NSSize(width: 101, height: 600))
         let leafA = UUID()
         let leafB = UUID()
@@ -483,18 +427,18 @@ final class SplitContainerViewDockTests: XCTestCase {
         let dock = NSView()
         fixture.container.attachDock(dock, toLeaf: leafA)
         let divider = try dockDivider(in: fixture, leafID: leafA)
-        let wrapper = try XCTUnwrap(wrapper(for: leafA, in: fixture))
+        let card = try XCTUnwrap(card(for: leafA, in: fixture))
         XCTAssertEqual(dock.frame.maxX, 50, accuracy: 0.01, "leaf A is 50pt")
 
         let dividers = { fixture.container.subviews.compactMap { $0 as? SplitDividerView }.filter { !$0.isHidden } }
 
         divider._testSimulateDrag(toSuperviewPoint: NSPoint(x: 0, y: 300))
-        XCTAssertEqual(wrapper.frame.width, 6, accuracy: 0.01)
+        XCTAssertEqual(card.frame.width, 6, accuracy: 0.01)
         XCTAssertEqual(dock.frame.width, 43, accuracy: 0.01)
 
         divider._testSimulateDrag(toSuperviewPoint: NSPoint(x: 100, y: 300))
         XCTAssertEqual(dock.frame.width, 6, accuracy: 0.01)
-        XCTAssertEqual(wrapper.frame.width, 43, accuracy: 0.01)
+        XCTAssertEqual(card.frame.width, 43, accuracy: 0.01)
         let all = dividers()
         XCTAssertEqual(all.count, 2, "the split divider and the dock divider")
         XCTAssertFalse(all[0].frame.intersects(all[1].frame), "the hit areas do not overlap: \(all.map(\.frame))")
@@ -600,8 +544,8 @@ final class SplitContainerViewDockTests: XCTestCase {
         fixture.container.attachDock(next, toLeaf: leafID)
 
         XCTAssertEqual(next.frame, CGRect(x: 480, y: 0, width: 320, height: 600), "a new dock starts at the default width")
-        let wrapper = try XCTUnwrap(wrapper(for: leafID, in: fixture))
-        XCTAssertEqual(wrapper.frame.width, 479)
+        let card = try XCTUnwrap(card(for: leafID, in: fixture))
+        XCTAssertEqual(card.frame.width, 479)
     }
 
     func test_detachingTheDock_removesItsDivider_andGivesTheTerminalTheWholeLeaf() throws {
@@ -614,10 +558,8 @@ final class SplitContainerViewDockTests: XCTestCase {
         fixture.container.detachDock(fromLeaf: leafID)
 
         XCTAssertTrue(fixture.container.subviews.compactMap { $0 as? SplitDividerView }.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(wrapper(for: leafID, in: fixture)).frame, fixture.container.bounds)
+        XCTAssertEqual(try XCTUnwrap(card(for: leafID, in: fixture)).frame, fixture.container.bounds)
     }
-
-    // MARK: - Zoom and fullscreen with a side-by-side dock
 
     func test_zoomingAnotherLeaf_removesTheDockDivider() {
         let fixture = makeFixture()

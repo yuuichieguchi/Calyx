@@ -10,6 +10,14 @@ enum AccessibilityID {
         static let panePrefix = "calyx.terminal.pane."
         static func pane(_ id: UUID) -> String { panePrefix + id.uuidString }
     }
+    enum PaneHeader {
+        static func container(_ id: UUID) -> String { "calyx.paneHeader.\(id.uuidString)" }
+        static func title(_ id: UUID) -> String { container(id) + ".title" }
+        static func splitRightButton(_ id: UUID) -> String { container(id) + ".splitRightButton" }
+        static func splitDownButton(_ id: UUID) -> String { container(id) + ".splitDownButton" }
+        static func zoomButton(_ id: UUID) -> String { container(id) + ".zoomButton" }
+        static func closeButton(_ id: UUID) -> String { container(id) + ".closeButton" }
+    }
     enum Sidebar {
         static let container = "calyx.sidebar"
         static let newGroupButton = "calyx.sidebar.newGroupButton"
@@ -143,6 +151,7 @@ enum AccessibilityID {
         static let agentResumeAutoExecuteSwitch = "calyx.settings.sessions.agentResumeAutoExecuteSwitch"
         static let commandTrackingSwitch = "calyx.settings.sessions.commandTrackingSwitch"
         static let smoothScrollingSwitch = "calyx.settings.appearance.smoothScrollingSwitch"
+        static let paneCardsSwitch = "calyx.settings.appearance.paneCardsSwitch"
         static let gitDiffPreviewTabSwitch = "calyx.settings.appearance.gitDiffPreviewTabSwitch"
         static let gitDiffLayoutPopup = "calyx.settings.appearance.gitDiffLayoutPopup"
         static let gitDiffHideUnchangedRegionsSwitch = "calyx.settings.appearance.gitDiffHideUnchangedRegionsSwitch"

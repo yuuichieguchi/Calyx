@@ -24,6 +24,10 @@ struct TabBarContentView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var reorderState = TabReorderState()
 
+    static let contentBottomInset: CGFloat = 7
+    static let barHeight: CGFloat = 38
+    static let newTabButtonSize = CGSize(width: 22.5, height: 19)
+
     var body: some View {
         HStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -133,11 +137,12 @@ struct TabBarContentView: View {
                     .font(.caption)
             }
             .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
+            .frame(width: Self.newTabButtonSize.width, height: Self.newTabButtonSize.height)
             .padding(.horizontal, 8)
             .accessibilityIdentifier(AccessibilityID.TabBar.newTabButton)
         }
         .padding(.horizontal, 4)
-        .frame(height: 38)
+        .frame(height: Self.barHeight)
         .contentShape(Rectangle())
         .modifier(TabBarBackgroundModifier(reduceTransparency: reduceTransparency))
         .clipped(antialiased: false)

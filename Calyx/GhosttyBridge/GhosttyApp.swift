@@ -571,6 +571,7 @@ extension Notification.Name {
     static let smoothScrollSettingChanged = Notification.Name("com.calyx.smoothScrollSettingChanged")
     /// Posted by every `DiffLayoutSettings` setter.
     static let diffLayoutSettingChanged = Notification.Name("com.calyx.diffLayoutSettingChanged")
+    static let paneAppearanceSettingChanged = Notification.Name("com.calyx.paneAppearanceSettingChanged")
 
     // MARK: - Second Missing-Observer Investigation
     //

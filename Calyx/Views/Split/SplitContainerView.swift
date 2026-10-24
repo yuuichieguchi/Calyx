@@ -28,18 +28,10 @@ class SplitContainerView: NSView {
 
     private var registry: SurfaceRegistry
     private var currentTree: SplitTree = SplitTree()
-    private var scrollWrappers: [UUID: SurfaceScrollView] = [:]
+    private var cards: [UUID: PaneCardView] = [:]
     private var activeLeafID: UUID?
-    // Keep divider NSView instances alive across layout passes; AppKit's
-    // mouse-capture session is bound to the original instance, so tearing
-    // them down mid-drag kills subsequent mouseDragged events.
     private var dividerCache: [DividerKey: SplitDividerView] = [:]
     private var dividersUsedThisPass: Set<DividerKey> = []
-    /// Fired on every divider drag tick. Carries both the leftmost leaf IDs
-    /// of the split's children (required to disambiguate nested
-    /// same-direction splits — Bug B) and the split's containing rect in
-    /// the container's coordinate space (required so the controller can
-    /// pass the LOCAL size to `setRatio` — Bug C).
     var onTargetRatioChange: ((
         _ firstChildFirstLeafID: UUID,
         _ secondChildFirstLeafID: UUID,
@@ -47,28 +39,39 @@ class SplitContainerView: NSView {
         _ direction: SplitDirection,
         _ splitRect: CGRect
     ) -> Void)?
-    /// MCP Apps docks by leaf. A dock shares its leaf's rect with the
-    /// terminal wrapper and outlives tab switches (`updateRegistry`).
     private var docks: [UUID: NSView] = [:]
-    /// Docks whose leaf left the tree: detached but kept, and put back
-    /// when the leaf returns.
     private var parkedDocks: [UUID: NSView] = [:]
-    /// The leaf whose dock covers the whole container. Kept while the leaf
-    /// is out of the tree; cleared by `setFullscreen(false, ...)` and
-    /// `detachDock(fromLeaf:)`.
     private var fullscreenLeafID: UUID?
-    /// Dock widths set by dragging a dock divider, by leaf. A leaf without
-    /// an entry gets `MCPAppDockLayout.defaultDockWidth`. Kept while the
-    /// dock is parked and across `updateRegistry`; dropped when the dock is
-    /// detached or replaced.
     private var dockWidths: [UUID: CGFloat] = [:]
     var onDeferredLayoutComplete: (() -> Void)?
     var onActiveLeafChange: ((UUID) -> Void)?
+    var onPaneHeaderAction: ((UUID, PaneHeaderAction) -> Void)?
 
-    private static let minPaneSize: CGFloat = 50
+    var style: PaneLayoutStyle {
+        get { appearanceStyle }
+        set { apply(style: newValue, contentInsets: appearanceInsets) }
+    }
 
-    init(registry: SurfaceRegistry) {
+    var contentInsets: NSEdgeInsets {
+        get { appearanceInsets }
+        set { apply(style: appearanceStyle, contentInsets: newValue) }
+    }
+
+    private var appearanceStyle: PaneLayoutStyle
+    private var appearanceInsets = NSEdgeInsetsZero
+
+    var palette: PaneCardPalette = .initial {
+        didSet {
+            guard oldValue != palette else { return }
+            for card in cards.values {
+                card.palette = palette
+            }
+        }
+    }
+
+    init(registry: SurfaceRegistry, style: PaneLayoutStyle = .lines) {
         self.registry = registry
+        self.appearanceStyle = style
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -86,10 +89,9 @@ class SplitContainerView: NSView {
         guard self.registry !== registry else { return }
         self.registry = registry
         currentTree = SplitTree()
-        scrollWrappers.removeAll()
+        cards.removeAll()
         dividerCache.removeAll()
         dividersUsedThisPass.removeAll()
-        // Docks stay in `docks`; the next layout puts them back or parks them.
         subviews.forEach { $0.removeFromSuperview() }
         activeLeafID = nil
         needsLayout = true
@@ -101,43 +103,29 @@ class SplitContainerView: NSView {
 
         guard oldTree != tree else { return }
 
-        // Don't move surface views into a zero-bounds container —
-        // setFrameSize(zero) kills Metal drawable and ghostty stops rendering.
-        // resizeSubviews/layout will handle it when we get proper bounds.
         guard bounds.width > 0 && bounds.height > 0 else { return }
 
         guard tree.root != nil else {
             dividersUsedThisPass.removeAll()
             subviews.forEach { $0.removeFromSuperview() }
-            scrollWrappers.removeAll()
+            cards.removeAll()
             dividerCache.removeAll()
             parkedDocks.merge(docks) { _, new in new }
             docks.removeAll()
             activeLeafID = nil
-            applyActiveDimming()
+            applyActivePane()
             return
         }
 
         applyLayout()
 
-        if activeLeafID == nil || scrollWrappers[activeLeafID!] == nil {
+        if activeLeafID == nil || cards[activeLeafID!] == nil {
             activeLeafID = tree.focusedLeafID
-            // A brand new container's (or brand new tab's, after
-            // updateRegistry(_:) resets activeLeafID) first-ever active
-            // leaf pick — mirrors surfaceDidBecomeActive's own call so the
-            // production requestSave() wiring fires for a window/tab's
-            // first surface with no later focus/split/tab action required.
             if let id = activeLeafID {
                 onActiveLeafChange?(id)
             }
         }
-        // Must run AFTER the reseed above, not folded into applyLayout():
-        // a brand-new container's first-ever updateLayout(tree:) call
-        // reaches this method with activeLeafID still nil, and dimming a
-        // multi-pane split against a nil active leaf would flatten every
-        // pane to alpha 1.0 instead of the tree's actual focused/dimmed
-        // split (see testTwoPaneSplitDimsInactivePane).
-        applyActiveDimming()
+        applyActivePane()
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -145,7 +133,7 @@ class SplitContainerView: NSView {
         guard bounds.width > 0 && bounds.height > 0 else { return }
         guard currentTree.root != nil else { return }
         applyLayout()
-        applyActiveDimming()
+        applyActivePane()
     }
 
     override func layout() {
@@ -153,47 +141,24 @@ class SplitContainerView: NSView {
         guard bounds.width > 0 && bounds.height > 0 else { return }
         guard currentTree.root != nil else { return }
 
-        // Deferred layout: surface views haven't been added yet
         if subviews.isEmpty || subviews.allSatisfy({ !($0 is SplitDividerView) }) {
             applyLayout()
-            applyActiveDimming()
+            applyActivePane()
             let callback = onDeferredLayoutComplete
             onDeferredLayoutComplete = nil
             callback?()
         }
     }
 
-    /// Shared layout body for all three AppKit entry points above
-    /// (`updateLayout(tree:)` — when `tree.root != nil`, `resizeSubviews
-    /// (withOldSize:)`, and `layout()`'s deferred-layout branch): lay out
-    /// `currentTree` into `bounds`, drop orphaned surfaces, and reap
-    /// unused dividers. Centralizing this is not just DRY — it is the fix
-    /// for a real, reproducible regression class: before this method
-    /// existed, the zoom branch below would need to be duplicated in all
-    /// three call sites, and forgetting it in exactly one (`resizeSubviews`,
-    /// historically the easiest one to miss) means zoom visibly un-zooms
-    /// the instant the window is resized, even though `currentTree
-    /// .zoomedLeafID` never actually changed.
-    ///
-    /// Deliberately does NOT call `applyActiveDimming()` itself, unlike
-    /// every other per-pass step here — each of the three call sites
-    /// above calls it independently, right after `applyLayout()` returns,
-    /// because `updateLayout(tree:)` needs to run its own `activeLeafID`
-    /// reseed IN BETWEEN the two (see that call site's own comment);
-    /// folding dimming into this method would run it before that reseed
-    /// on every first-ever layout pass.
     private func applyLayout() {
         guard let root = currentTree.root else { return }
 
+        let contentRect = PaneLayoutGeometry.contentRect(bounds: bounds, insets: contentInsets)
         dividersUsedThisPass.removeAll()
         restoreParkedDocks()
         if let fullscreenID = fullscreenLeafID, currentTree.allLeafIDs().contains(fullscreenID) {
-            // Fullscreen: the leaf's dock covers the container. Wrappers
-            // are hidden with their frames left as they are, so leaving
-            // fullscreen needs no geometry recovery (a zero frame would
-            // also kill the Metal drawable).
-            for (_, wrapper) in scrollWrappers {
-                wrapper.isHidden = true
+            for (_, card) in cards {
+                card.isHidden = true
             }
             for (id, dock) in docks {
                 dock.isHidden = id != fullscreenID
@@ -203,70 +168,69 @@ class SplitContainerView: NSView {
                 }
             }
         } else if let zoomID = currentTree.effectiveZoomedLeafID {
-            // Zoomed: lay out ONLY the zoomed leaf, at the container's
-            // full bounds, and hide every other wrapper. Hiding the
-            // `SurfaceScrollView` WRAPPER (not the `SurfaceView` inside
-            // it) matters: wrappers are recreated whenever a leaf is
-            // freshly laid out (see the `.leaf` case in `layoutNode`
-            // below), so a stale `isHidden` can never leak across a
-            // registry swap the way it could if this toggled the
-            // long-lived, registry-owned `SurfaceView` instead.
-            //
-            // Deliberately does NOT zero any non-zoomed wrapper's frame —
-            // `updateLayout(tree:)`'s own comment above documents why
-            // `setFrameSize(zero)` kills a live Metal drawable; a hidden
-            // pane simply keeps whatever frame its last visible layout
-            // pass gave it, which is harmless since it isn't drawn.
-            //
-            // `placeDivider` is never called on this path, so
-            // `dividersUsedThisPass` stays empty and `reapUnusedDividers()`
-            // below removes every cached divider — they reappear
-            // automatically the moment zoom clears and the `else` branch
-            // walks the full tree again.
-            layoutNode(.leaf(id: zoomID), in: bounds)
-            for (id, wrapper) in scrollWrappers {
-                wrapper.isHidden = (id != zoomID)
+            layoutNode(.leaf(id: zoomID), in: contentRect)
+            for (id, card) in cards {
+                card.isHidden = (id != zoomID)
             }
-            // Another leaf's dock hides with its terminal; it is not destroyed.
             for (id, dock) in docks where id != zoomID {
                 dock.isHidden = true
             }
         } else {
-            layoutNode(root, in: bounds)
-            for (_, wrapper) in scrollWrappers {
-                wrapper.isHidden = false
+            layoutNode(root, in: contentRect)
+            for (_, card) in cards {
+                card.isHidden = false
             }
         }
         removeOrphanedSurfaces()
         parkDocksOutsideTree()
         reapUnusedDividers()
+        applyZoomState()
     }
 
-    // MARK: - MCP Apps docks
+    func apply(style newStyle: PaneLayoutStyle, contentInsets newInsets: NSEdgeInsets) {
+        let styleChanged = newStyle != appearanceStyle
+        let insetsChanged = !NSEdgeInsetsEqual(newInsets, appearanceInsets)
+        guard styleChanged || insetsChanged else { return }
+        appearanceStyle = newStyle
+        appearanceInsets = newInsets
+        if styleChanged {
+            for card in cards.values {
+                card.style = newStyle
+            }
+        }
+        relayoutInPlace()
+    }
 
-    /// Lays out a leaf that has a dock: terminal on the left, the dock
-    /// divider, the dock on the right, at every leaf width. The dock width
-    /// is the stored (or default) width clamped by
-    /// `MCPAppDockLayout.clampedDockWidth` for the leaf's current width,
-    /// the same bounds a split pane divider has. The divider is placed
-    /// after the wrapper and the dock are in the container, so a newly
-    /// created divider sits above both and keeps its whole hit area.
-    private func layoutDockedLeaf(_ leafID: UUID, wrapper: SurfaceScrollView, dock: NSView, in rect: CGRect) {
+    private func relayoutInPlace() {
+        guard bounds.width > 0 && bounds.height > 0, currentTree.root != nil else { return }
+        applyLayout()
+        applyActivePane()
+    }
+
+    private func applyZoomState() {
+        let allowsZoom = currentTree.allLeafIDs().count > 1
+        let zoomedID = currentTree.effectiveZoomedLeafID
+        for (id, card) in cards {
+            card.allowsZoom = allowsZoom
+            card.isZoomed = id == zoomedID
+        }
+    }
+
+    private func layoutDockedLeaf(_ leafID: UUID, card: PaneCardView, dock: NSView, in rect: CGRect) {
         let dockWidth = dockWidths[leafID] ?? MCPAppDockLayout.defaultDockWidth(leafWidth: rect.width)
         let split = MCPAppDockLayout.split(leafRect: rect, dockWidth: dockWidth)
-        wrapper.frame = split.terminalRect
+        card.frame = split.terminalRect
         dock.frame = split.dockRect
         dock.isHidden = false
-        if wrapper.superview !== self {
-            addSubview(wrapper)
+        if card.superview !== self {
+            addSubview(card)
         }
         if dock.superview !== self {
-            addSubview(dock, positioned: .above, relativeTo: wrapper)
+            addSubview(dock, positioned: .above, relativeTo: card)
         }
         let divider = placeDividerView(
-            key: .dock(leafID: leafID), direction: .horizontal, frame: split.dividerRect, containingRect: rect
+            key: .dock(leafID: leafID), direction: .horizontal, frame: split.dividerRect, containingRect: rect, showsLine: true
         )
-        // Rebound every pass so the drag uses the leaf's current rect.
         divider.onTargetRatioChange = { [weak self] ratio in
             guard let self else { return }
             let requested = MCPAppDockLayout.dockWidth(forDividerRatio: ratio, leafWidth: rect.width)
@@ -294,131 +258,93 @@ class SplitContainerView: NSView {
         }
     }
 
-    /// Lays the tree out again, for dock changes that do not change the tree.
     private func relayoutForDocks() {
-        guard bounds.width > 0 && bounds.height > 0, currentTree.root != nil else { return }
-        applyLayout()
-        applyActiveDimming()
+        relayoutInPlace()
     }
 
-    // MARK: - Active Pane Dimming
+    private func applyActivePane() {
+        applyActiveDimming()
+        let active = currentTree.effectiveZoomedLeafID ?? activeLeafID
+        for (id, card) in cards {
+            card.isActive = id == active
+        }
+    }
 
     private func applyActiveDimming() {
         let inactiveAlpha: CGFloat = 0.75
-        let count = scrollWrappers.count
+        let surfaces = cards.mapValues(\.scrollWrapper.surfaceView)
 
-        if count <= 1 {
-            for (_, wrapper) in scrollWrappers where wrapper.surfaceView.alphaValue != 1.0 {
-                wrapper.surfaceView.alphaValue = 1.0
+        if surfaces.count <= 1 {
+            for (_, surface) in surfaces where surface.alphaValue != 1.0 {
+                surface.alphaValue = 1.0
             }
             return
         }
 
-        // While zoomed, the zoomed leaf is the effective active pane for
-        // dimming purposes, regardless of `activeLeafID` — `activeLeafID`
-        // only updates on an explicit focus transition (surfaceDidBecomeActive
-        // / updateLayout's reseed), so it can lag behind a just-applied
-        // zoom (e.g. zooming a pane that isn't the currently-focused one).
-        // Without this, that pane would be visible (per applyLayout's
-        // isHidden branch above) but dimmed to 0.75 — a single, fully
-        // visible pane that looks wrong.
         let effectiveActive = currentTree.effectiveZoomedLeafID ?? activeLeafID
 
-        guard let active = effectiveActive, scrollWrappers[active] != nil else {
-            for (_, wrapper) in scrollWrappers where wrapper.surfaceView.alphaValue != 1.0 {
-                wrapper.surfaceView.alphaValue = 1.0
+        guard let active = effectiveActive, surfaces[active] != nil else {
+            for (_, surface) in surfaces where surface.alphaValue != 1.0 {
+                surface.alphaValue = 1.0
             }
             return
         }
 
-        for (id, wrapper) in scrollWrappers {
+        for (id, surface) in surfaces {
             let desired: CGFloat = (id == active) ? 1.0 : inactiveAlpha
-            if wrapper.surfaceView.alphaValue != desired {
-                wrapper.surfaceView.alphaValue = desired
+            if surface.alphaValue != desired {
+                surface.alphaValue = desired
             }
         }
     }
-
-    // MARK: - Recursive Layout
 
     private func layoutNode(_ node: SplitNode, in rect: CGRect) {
         switch node {
         case .leaf(let id):
-            if let surfaceView = registry.view(for: id) {
-                let wrapper: SurfaceScrollView
-                if let existing = scrollWrappers[id] {
-                    wrapper = existing
-                } else {
-                    wrapper = SurfaceScrollView(surfaceView: surfaceView)
-                    scrollWrappers[id] = wrapper
+            guard let surfaceView = registry.view(for: id) else { return }
+            let card = cards[id] ?? makeCard(leafID: id, surfaceView: surfaceView)
+            surfaceView.focusHost = self
+            if !card.autoresizingMask.isEmpty {
+                card.autoresizingMask = []
+            }
+            if let dock = docks[id] {
+                layoutDockedLeaf(id, card: card, dock: dock, in: rect)
+            } else {
+                if card.frame != rect {
+                    card.frame = rect
                 }
-                surfaceView.focusHost = self
-                wrapper.autoresizingMask = []
-                if let dock = docks[id] {
-                    layoutDockedLeaf(id, wrapper: wrapper, dock: dock, in: rect)
-                } else {
-                    wrapper.frame = rect
-                    if wrapper.superview !== self {
-                        addSubview(wrapper)
-                    }
+                if card.superview !== self {
+                    addSubview(card)
                 }
             }
 
         case .split(let data):
-            let dividerThickness: CGFloat = 1
-
-            switch data.direction {
-            case .horizontal:
-                let splitX = rect.minX + rect.width * data.ratio
-                let firstRect = CGRect(
-                    x: rect.minX,
-                    y: rect.minY,
-                    width: max(splitX - rect.minX - dividerThickness / 2, Self.minPaneSize),
-                    height: rect.height
-                )
-                let dividerRect = CGRect(
-                    x: firstRect.maxX,
-                    y: rect.minY,
-                    width: dividerThickness,
-                    height: rect.height
-                )
-                let secondRect = CGRect(
-                    x: dividerRect.maxX,
-                    y: rect.minY,
-                    width: max(rect.maxX - dividerRect.maxX, Self.minPaneSize),
-                    height: rect.height
-                )
-
-                layoutNode(data.first, in: firstRect)
-                placeDivider(direction: .horizontal, frame: dividerRect, splitData: data, splitRect: rect)
-                layoutNode(data.second, in: secondRect)
-
-            case .vertical:
-                let splitY = rect.minY + rect.height * data.ratio
-                let firstRect = CGRect(
-                    x: rect.minX,
-                    y: rect.minY,
-                    width: rect.width,
-                    height: max(splitY - rect.minY - dividerThickness / 2, Self.minPaneSize)
-                )
-                let dividerRect = CGRect(
-                    x: rect.minX,
-                    y: firstRect.maxY,
-                    width: rect.width,
-                    height: dividerThickness
-                )
-                let secondRect = CGRect(
-                    x: rect.minX,
-                    y: dividerRect.maxY,
-                    width: rect.width,
-                    height: max(rect.maxY - dividerRect.maxY, Self.minPaneSize)
-                )
-
-                layoutNode(data.first, in: firstRect)
-                placeDivider(direction: .vertical, frame: dividerRect, splitData: data, splitRect: rect)
-                layoutNode(data.second, in: secondRect)
-            }
+            let rects = PaneLayoutGeometry.splitRects(in: rect, ratio: data.ratio, direction: data.direction, style: style)
+            layoutNode(data.first, in: rects.first)
+            placeDivider(direction: data.direction, frame: rects.separator, splitData: data, splitRect: rect)
+            layoutNode(data.second, in: rects.second)
         }
+    }
+
+    private func makeCard(leafID: UUID, surfaceView: SurfaceView) -> PaneCardView {
+        let card = PaneCardView(
+            leafID: leafID,
+            scrollWrapper: SurfaceScrollView(surfaceView: surfaceView),
+            style: style,
+            palette: palette
+        )
+        card.onHeaderAction = { [weak self] action in
+            self?.onPaneHeaderAction?(leafID, action)
+        }
+        card.track(PaneTitleTracker(
+            surfaceView: surfaceView,
+            initialTitle: SurfacePropertyStore.shared.title(for: leafID),
+            initialCwd: SurfacePropertyStore.shared.cwd(for: leafID),
+            home: NSHomeDirectory(),
+            notificationCenter: .default
+        ))
+        cards[leafID] = card
+        return card
     }
 
     private func placeDivider(
@@ -434,67 +360,40 @@ class SplitContainerView: NSView {
             key: .split(firstChildFirstLeafID: firstChildID, secondChildFirstLeafID: secondChildID, direction: direction),
             direction: direction,
             frame: frame,
-            containingRect: splitRect
+            containingRect: splitRect,
+            showsLine: style.drawsSeparatorLine
         )
 
-        // Rebind the callback every pass so it captures the latest splitData
-        // shape (ratio/children may have changed even if the cache key didn't)
-        // AND the latest splitRect (resizing the container moves nested splits).
         divider.onTargetRatioChange = { [weak self] targetRatio in
             guard let self else { return }
             self.onTargetRatioChange?(firstChildID, secondChildID, targetRatio, direction, splitRect)
         }
     }
 
-    /// Places the cached divider for `key` (creating it on first use) over
-    /// the visible `frame` with the expanded hit area, and marks it used in
-    /// this pass. `containingRect` is the rect the divider's drag ratio is
-    /// measured across.
     private func placeDividerView(
         key: DividerKey,
         direction: SplitDirection,
         frame: CGRect,
-        containingRect: CGRect
+        containingRect: CGRect,
+        showsLine: Bool
     ) -> SplitDividerView {
-        // Expand hit area around the visible divider
-        let hitExpansion = MCPAppDockLayout.dividerHitExpansion
-        let hitFrame: CGRect
-        switch direction {
-        case .horizontal:
-            hitFrame = CGRect(
-                x: frame.minX - hitExpansion,
-                y: frame.minY,
-                width: frame.width + hitExpansion * 2,
-                height: frame.height
-            )
-        case .vertical:
-            hitFrame = CGRect(
-                x: frame.minX,
-                y: frame.minY - hitExpansion,
-                width: frame.width,
-                height: frame.height + hitExpansion * 2
-            )
-        }
+        let hitFrame = PaneLayoutGeometry.dividerHitFrame(separator: frame, direction: direction)
 
         let divider: SplitDividerView
         if let existing = dividerCache[key] {
-            // Direction is already part of the key, so a cache hit always
-            // means the directions match — no need to recheck.
             divider = existing
+            divider.showsLine = showsLine
             divider.frame = hitFrame
             if divider.superview !== self {
                 addSubview(divider)
             }
         } else {
-            divider = SplitDividerView(direction: direction)
+            divider = SplitDividerView(direction: direction, showsLine: showsLine)
             divider.frame = hitFrame
             dividerCache[key] = divider
             addSubview(divider)
         }
 
-        // Keep the divider in sync with the sub-rect it lives in so drag
-        // math is computed relative to that rect, not the whole container
-        // (Bug C).
         divider.containingRect = containingRect
 
         dividersUsedThisPass.insert(key)
@@ -509,29 +408,25 @@ class SplitContainerView: NSView {
         dividersUsedThisPass.removeAll()
     }
 
-    /// Remove orphaned subviews not present in the current tree.
-    /// Handles both SurfaceScrollView wrappers and legacy bare SurfaceView subviews.
     private func removeOrphanedSurfaces() {
         let treeIDs = Set(currentTree.allLeafIDs())
         for subview in subviews {
-            if let wrapper = subview as? SurfaceScrollView {
-                let id = registry.id(for: wrapper.surfaceView)
+            if let card = subview as? PaneCardView {
+                let id = registry.id(for: card.scrollWrapper.surfaceView)
                 if id == nil || !treeIDs.contains(id!) {
-                    subview.removeFromSuperview()
-                    if let id { scrollWrappers.removeValue(forKey: id) }
+                    card.removeFromSuperview()
+                    cards.removeValue(forKey: card.leafID)
                 }
             } else if let surface = subview as? SurfaceView {
-                // Legacy: shouldn't happen, but clean up
                 let id = registry.id(for: surface)
                 if id == nil || !treeIDs.contains(id!) {
                     subview.removeFromSuperview()
                 }
             }
         }
-        // Also clean wrapper dictionary of IDs no longer in tree
-        for id in scrollWrappers.keys where !treeIDs.contains(id) {
-            scrollWrappers[id]?.removeFromSuperview()
-            scrollWrappers.removeValue(forKey: id)
+        for id in cards.keys where !treeIDs.contains(id) {
+            cards[id]?.removeFromSuperview()
+            cards.removeValue(forKey: id)
         }
     }
 }
@@ -543,7 +438,7 @@ extension SplitContainerView: SurfaceFocusHost {
         guard let id = registry.id(for: surfaceView) else { return }
         guard activeLeafID != id else { return }
         activeLeafID = id
-        applyActiveDimming()
+        applyActivePane()
         onActiveLeafChange?(id)
     }
 }

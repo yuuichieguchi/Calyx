@@ -28,6 +28,8 @@ struct SidebarContentView: View {
     var onCloseOtherGroups: ((UUID) -> Void)?
     var onCloseGroupsBelow: ((UUID) -> Void)?
     var onGroupColorChanged: (() -> Void)?
+    var paneLayoutStyle: PaneLayoutStyle = .lines
+    var paneCardPalette: PaneCardPalette = .initial
     var onWorkingFileSelected: ((String, GitFileEntry) -> Void)?
     var onCommitFileSelected: ((String, CommitFileEntry) -> Void)?
     /// Double-click in the Changes list: open the diff as a permanent tab.
@@ -85,6 +87,19 @@ struct SidebarContentView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                 }
+        }
+    }
+
+    static let trailingContentInset: CGFloat = 12
+    private static let linesContentTopPadding: CGFloat = 10
+    private static let cardsChangesTopPadding: CGFloat = 1
+
+    private var changesTopPadding: CGFloat {
+        switch paneLayoutStyle {
+        case .lines:
+            return Self.linesContentTopPadding
+        case .cards:
+            return Self.cardsChangesTopPadding
         }
     }
 
@@ -170,7 +185,7 @@ struct SidebarContentView: View {
                 .accessibilityAddTraits(sidebarMode == .agents ? [.isSelected] : [])
                 .accessibilityIdentifier(AccessibilityID.Sidebar.agentModeButton)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Self.trailingContentInset)
             .padding(.top, 8)
             .opacity(GlassTheme.isInactiveWindowChrome(controlActiveState) ? 0.5 : 1.0)
             .accessibilityElement(children: .contain)
@@ -183,120 +198,146 @@ struct SidebarContentView: View {
                 }
             }())
             .accessibilityIdentifier(AccessibilityID.Git.modeToggle)
+            .modifier(SidebarModeRowFrameModifier(style: paneLayoutStyle))
 
-            switch sidebarMode {
-            case .tabs:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
-                            GroupSectionView(
-                                group: group,
-                                isActiveGroup: group.id == activeGroupID,
-                                activeTabID: activeTabID,
-                                reduceTransparency: reduceTransparency,
-                                groupIndex: groupIndex,
-                                groupCount: groups.count,
-                                onGroupSelected: onGroupSelected,
-                                onTabSelected: onTabSelected,
-                                onCloseTab: onCloseTab,
-                                onKeepTabOpen: onKeepTabOpen,
-                                onCloseOtherTabs: onCloseOtherTabs,
-                                onCloseTabsToTheRight: onCloseTabsToTheRight,
-                                onShowAllTabs: onShowAllTabs,
-                                onGroupRenamed: onGroupRenamed,
-                                onTabRenamed: onTabRenamed,
-                                onCollapseToggled: onCollapseToggled,
-                                onCloseAllTabsInGroup: onCloseAllTabsInGroup,
-                                onCloseOtherGroups: onCloseOtherGroups,
-                                onCloseGroupsBelow: onCloseGroupsBelow,
-                                onGroupColorChanged: onGroupColorChanged,
-                                onMoveTab: onMoveTab,
-                                onMoveTabToGroup: onMoveTabToGroup,
-                                onMoveGroup: onMoveGroup,
-                                dragState: dragState,
-                                currentLayout: currentLayout
-                            )
-                            // The per-tick drag reads live in this
-                            // modifier, not here, so a mouse-move
-                            // re-evaluates one group's lift, not the
-                            // whole sidebar body.
-                            .modifier(SidebarGroupDragLiftModifier(
-                                dragState: dragState,
-                                groupID: group.id,
-                                tabIDs: group.tabs.map(\.id)
-                            ))
+            VStack(spacing: 0) {
+                switch sidebarMode {
+                case .tabs:
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                                GroupSectionView(
+                                    group: group,
+                                    isActiveGroup: group.id == activeGroupID,
+                                    activeTabID: activeTabID,
+                                    reduceTransparency: reduceTransparency,
+                                    groupIndex: groupIndex,
+                                    groupCount: groups.count,
+                                    onGroupSelected: onGroupSelected,
+                                    onTabSelected: onTabSelected,
+                                    onCloseTab: onCloseTab,
+                                    onKeepTabOpen: onKeepTabOpen,
+                                    onCloseOtherTabs: onCloseOtherTabs,
+                                    onCloseTabsToTheRight: onCloseTabsToTheRight,
+                                    onShowAllTabs: onShowAllTabs,
+                                    onGroupRenamed: onGroupRenamed,
+                                    onTabRenamed: onTabRenamed,
+                                    onCollapseToggled: onCollapseToggled,
+                                    onCloseAllTabsInGroup: onCloseAllTabsInGroup,
+                                    onCloseOtherGroups: onCloseOtherGroups,
+                                    onCloseGroupsBelow: onCloseGroupsBelow,
+                                    onGroupColorChanged: onGroupColorChanged,
+                                    onMoveTab: onMoveTab,
+                                    onMoveTabToGroup: onMoveTabToGroup,
+                                    onMoveGroup: onMoveGroup,
+                                    dragState: dragState,
+                                    currentLayout: currentLayout
+                                )
+                                .modifier(SidebarGroupDragLiftModifier(
+                                    dragState: dragState,
+                                    groupID: group.id,
+                                    tabIDs: group.tabs.map(\.id)
+                                ))
+                            }
                         }
+                        .coordinateSpace(.named(SidebarDragState.coordinateSpaceName))
+                        .onPreferenceChange(SidebarTabFramePreferenceKey.self) { frames in
+                            dragState.measuredTabFrames = frames
+                        }
+                        .onPreferenceChange(SidebarGroupHeaderFramePreferenceKey.self) { frames in
+                            dragState.measuredHeaderFrames = frames
+                        }
+                        .overlay(alignment: .topLeading) {
+                            SidebarDropIndicatorView(dragState: dragState)
+                                .allowsHitTesting(false)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                     }
-                    // Every row and header frame is measured in this one
-                    // space, so frames from different groups compare
-                    // directly when a drag crosses group boundaries.
-                    .coordinateSpace(.named(SidebarDragState.coordinateSpaceName))
-                    .onPreferenceChange(SidebarTabFramePreferenceKey.self) { frames in
-                        dragState.measuredTabFrames = frames
-                    }
-                    .onPreferenceChange(SidebarGroupHeaderFramePreferenceKey.self) { frames in
-                        dragState.measuredHeaderFrames = frames
-                    }
-                    // Attached to the content (not the `ScrollView`) so the
-                    // overlay shares the measuring coordinate space and
-                    // scrolls with the rows; outside the `ScrollView` the
-                    // indicator would be off by the scroll offset.
-                    .overlay(alignment: .topLeading) {
-                        SidebarDropIndicatorView(dragState: dragState)
-                            .allowsHitTesting(false)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                }
-                .padding(.top, 10)
-                .onChange(of: groupStructure) { _, _ in
-                    dragState.reset()
-                }
-
-                Rectangle()
-                    .fill(Color.white.opacity(reduceTransparency ? 0.14 : 0.10))
-                    .frame(height: 1)
-                    .padding(.horizontal, 8)
-
-                Button(action: { onNewGroup?() }) {
-                    Label("New Group", systemImage: "folder.badge.plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .accessibilityIdentifier(AccessibilityID.Sidebar.newGroupButton)
-
-            case .changes:
-                GitChangesView(
-                    state: gitSidebarState,
-                    onWorkingFileSelected: onWorkingFileSelected,
-                    onCommitFileSelected: onCommitFileSelected,
-                    onWorkingFileOpenPinned: onWorkingFileOpenPinned,
-                    onCommitFileOpenPinned: onCommitFileOpenPinned,
-                    onRefresh: onRefreshGitStatus,
-                    onLoadMore: onLoadMoreCommits,
-                    onExpandCommit: onExpandCommit,
-                    onToggleRepoSection: onToggleGitRepoSection,
-                    onNewWorktreeTask: onNewWorktreeTask,
-                    onMergeWorktreeTask: onMergeWorktreeTask,
-                    onDiscardWorktreeTask: onDiscardWorktreeTask,
-                    onRetryRepoSection: onRetryGitRepoSection,
-                    onSelectRefFilter: onSelectRefFilter
-                )
-                .padding(.top, 10)
-
-            case .agents:
-                AgentStatusView(paneTitle: paneTitle, paneCwd: paneCwd)
                     .padding(.top, 10)
+                    .onChange(of: groupStructure) { _, _ in
+                        dragState.reset()
+                    }
+
+                    Rectangle()
+                        .fill(Color.white.opacity(reduceTransparency ? 0.14 : 0.10))
+                        .frame(height: 1)
+                        .padding(.horizontal, 8)
+
+                    Button(action: { onNewGroup?() }) {
+                        Label("New Group", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                    }
+                    .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
+                    .padding(.horizontal, Self.trailingContentInset)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier(AccessibilityID.Sidebar.newGroupButton)
+
+                case .changes:
+                    GitChangesView(
+                        state: gitSidebarState,
+                        onWorkingFileSelected: onWorkingFileSelected,
+                        onCommitFileSelected: onCommitFileSelected,
+                        onWorkingFileOpenPinned: onWorkingFileOpenPinned,
+                        onCommitFileOpenPinned: onCommitFileOpenPinned,
+                        onRefresh: onRefreshGitStatus,
+                        onLoadMore: onLoadMoreCommits,
+                        onExpandCommit: onExpandCommit,
+                        onToggleRepoSection: onToggleGitRepoSection,
+                        onNewWorktreeTask: onNewWorktreeTask,
+                        onMergeWorktreeTask: onMergeWorktreeTask,
+                        onDiscardWorktreeTask: onDiscardWorktreeTask,
+                        onRetryRepoSection: onRetryGitRepoSection,
+                        onSelectRefFilter: onSelectRefFilter
+                    )
+                    .padding(.top, changesTopPadding)
+
+                case .agents:
+                    AgentStatusView(paneTitle: paneTitle, paneCwd: paneCwd)
+                        .padding(.top, 10)
+                }
             }
+            .modifier(SidebarCardModifier(style: paneLayoutStyle, palette: paneCardPalette))
         }
         .frame(minWidth: SidebarLayout.minWidth)
         .modifier(SidebarBackgroundModifier(reduceTransparency: reduceTransparency))
         .accessibilityIdentifier(AccessibilityID.Sidebar.container)
+    }
+}
+
+private struct SidebarModeRowFrameModifier: ViewModifier {
+    let style: PaneLayoutStyle
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .lines:
+            content
+        case .cards:
+            content.frame(height: PaneLayoutGeometry.sidebarModeRowHeight, alignment: .top)
+        }
+    }
+}
+
+private struct SidebarCardModifier: ViewModifier {
+    let style: PaneLayoutStyle
+    let palette: PaneCardPalette
+
+    func body(content: Content) -> some View {
+        if let insets = PaneLayoutGeometry.sidebarCardInsets(style: style) {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+                        .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        } else {
+            content
+        }
     }
 }
 
