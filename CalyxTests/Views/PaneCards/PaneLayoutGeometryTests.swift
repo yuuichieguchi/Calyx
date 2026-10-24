@@ -26,7 +26,7 @@ final class PaneLayoutGeometryTests: XCTestCase {
     }
 
     private var expectedCardsLeft: CGFloat { PaneGap.visible }
-    private var expectedCardsTop: CGFloat { max(0, PaneGap.visible - TabBarContentView.contentBottomInset) }
+    private var expectedCardsTop: CGFloat { max(0, PaneGap.visible - PaneLayoutGeometry.cardsChromeBottomInset) }
 
     func test_lineStyleValues() {
         let style = PaneLayoutStyle.lines
@@ -55,8 +55,8 @@ final class PaneLayoutGeometryTests: XCTestCase {
 
     func test_chromeInsetConstantsSanity() {
         XCTAssertEqual(SidebarContentView.trailingContentInset, 12)
-        XCTAssertGreaterThan(TabBarContentView.contentBottomInset, 0)
-        XCTAssertLessThan(TabBarContentView.contentBottomInset, 19)
+        XCTAssertGreaterThan(PaneLayoutGeometry.cardsChromeBottomInset, 0)
+        XCTAssertLessThan(PaneLayoutGeometry.cardsChromeBottomInset, 19)
     }
 
     func test_outerInsets_cards_sidebarAndTabBarVisible() {
@@ -115,6 +115,28 @@ final class PaneLayoutGeometryTests: XCTestCase {
         XCTAssertEqual(sidebar.left, PaneGap.visible, accuracy: 0.0001)
         XCTAssertEqual(sidebar.bottom, PaneGap.visible, accuracy: 0.0001)
         XCTAssertEqual(sidebar.right + cardsInsets.left, PaneGap.visible, accuracy: 0.0001)
+    }
+
+    func test_cardsChromeBottomInset_isSpaceBelowTheChipsAndPills() {
+        let chipBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
+        XCTAssertEqual(PaneLayoutGeometry.cardsChromeBottomInset, TabBarContentView.barHeight - chipBottom, accuracy: 0.0001)
+    }
+
+    func test_tabPillsToPaneCardTop_isTheVisibleGap() {
+        let pillBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
+        XCTAssertEqual(TabBarContentView.barHeight + cardsInsets.top - pillBottom, PaneGap.visible, accuracy: 0.0001)
+    }
+
+    func test_modeChipsToSidebarCardTop_isTheVisibleGap() throws {
+        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(style: .cards))
+        let chipBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
+        XCTAssertEqual(PaneLayoutGeometry.sidebarModeRowHeight + sidebar.top - chipBottom, PaneGap.visible, accuracy: 0.0001)
+    }
+
+    func test_tabRowContent_isCenteredOnTheModeChipLine_inCards() {
+        let padding = TabBarContentView.rowCenteringTopPadding(style: .cards)
+        XCTAssertEqual(TabBarContentView.barHeight / 2 + padding / 2, SidebarContentView.modeChipCenterY, accuracy: 0.0001)
+        XCTAssertEqual(TabBarContentView.rowCenteringTopPadding(style: .lines), 0)
     }
 
     func test_outerInsets_lines_areZeroInEveryCombination() {

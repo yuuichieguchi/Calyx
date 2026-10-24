@@ -56,7 +56,7 @@ enum PaneLayoutGeometry {
         case .cards:
             let gap = PaneGap.visible
             return NSEdgeInsets(
-                top: tabBarVisible ? max(0, gap - TabBarContentView.contentBottomInset) : gap,
+                top: tabBarVisible ? max(0, gap - cardsChromeBottomInset) : gap,
                 left: gap,
                 bottom: gap,
                 right: gap
@@ -64,7 +64,20 @@ enum PaneLayoutGeometry {
         }
     }
 
+    static func contentCardInsets(sidebarVisible: Bool, tabBarVisible: Bool, style: PaneLayoutStyle) -> NSEdgeInsets? {
+        switch style {
+        case .lines:
+            return nil
+        case .cards:
+            return outerInsets(sidebarVisible: sidebarVisible, tabBarVisible: tabBarVisible, style: style)
+        }
+    }
+
     static var sidebarModeRowHeight: CGFloat { TabBarContentView.barHeight }
+
+    static var cardsChromeBottomInset: CGFloat {
+        TabBarContentView.barHeight - (SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2)
+    }
 
     static func sidebarCardInsets(style: PaneLayoutStyle) -> NSEdgeInsets? {
         switch style {
@@ -73,7 +86,7 @@ enum PaneLayoutGeometry {
         case .cards:
             let gap = PaneGap.visible
             return NSEdgeInsets(
-                top: max(0, gap - TabBarContentView.contentBottomInset),
+                top: max(0, gap - cardsChromeBottomInset),
                 left: gap,
                 bottom: gap,
                 right: 0

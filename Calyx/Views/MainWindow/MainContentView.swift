@@ -151,6 +151,18 @@ struct MainContentView: View {
     //    `mainContent` unconditionally; only the inset's own (small,
     //    disposable) content is conditional, so `mainContent` never moves
     //    across a branch boundary and its terminal state survives.
+    private func contentCard(tabBarVisible: Bool) -> ContentCardModifier {
+        ContentCardModifier(
+            insets: PaneLayoutGeometry.contentCardInsets(
+                sidebarVisible: windowSession.showSidebar,
+                tabBarVisible: tabBarVisible,
+                style: paneLayoutStyle
+            ),
+            cornerRadius: paneLayoutStyle.cornerRadius,
+            palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground)
+        )
+    }
+
     var body: some View {
         mainContent
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -290,10 +302,12 @@ struct MainContentView: View {
                                         }
                                     }
                                 }
+                                .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier(AccessibilityID.Diff.container)
                             } else if let browserController = activeBrowserController {
                                 BrowserContainerView(controller: browserController)
+                                    .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
                             } else {
                                 VStack(spacing: 0) {
                                     TerminalContainerView(
@@ -658,5 +672,26 @@ struct TerminalDropDelegate: DropDelegate {
             }
         }
         return true
+    }
+}
+
+private struct ContentCardModifier: ViewModifier {
+    let insets: NSEdgeInsets?
+    let cornerRadius: CGFloat
+    let palette: PaneCardPalette
+
+    func body(content: Content) -> some View {
+        if let insets {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        } else {
+            content
+        }
     }
 }

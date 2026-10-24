@@ -25,16 +25,19 @@ struct TabBarContentView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var reorderState = TabReorderState()
 
-    static let contentBottomInset: CGFloat = 7
     static let barHeight: CGFloat = 38
     static let horizontalInset: CGFloat = 4
 
     private var tabRowCenteringTopPadding: CGFloat {
-        switch paneLayoutStyle {
+        Self.rowCenteringTopPadding(style: paneLayoutStyle)
+    }
+
+    static func rowCenteringTopPadding(style: PaneLayoutStyle) -> CGFloat {
+        switch style {
         case .lines:
             return 0
         case .cards:
-            return (SidebarContentView.modeChipCenterY - Self.barHeight / 2) * 2
+            return (SidebarContentView.modeChipCenterY - barHeight / 2) * 2
         }
     }
 
@@ -161,6 +164,7 @@ struct TabBarContentView: View {
             }
             .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
             .frame(width: Self.newTabButtonSize.width, height: Self.newTabButtonSize.height)
+            .padding(.top, tabRowCenteringTopPadding)
             .padding(.horizontal, 8)
             .accessibilityIdentifier(AccessibilityID.TabBar.newTabButton)
         }
