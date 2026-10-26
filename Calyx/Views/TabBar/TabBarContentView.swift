@@ -1,8 +1,3 @@
-// TabBarContentView.swift
-// Calyx
-//
-// SwiftUI horizontal tab strip for the active tab group.
-
 import SwiftUI
 
 struct TabBarContentView: View {
@@ -11,8 +6,6 @@ struct TabBarContentView: View {
     var onTabSelected: ((UUID) -> Void)?
     var onNewTab: (() -> Void)?
     var onCloseTab: ((UUID) -> Void)?
-    /// Promotes a preview diff tab to permanent (issue #51); reached by
-    /// double-clicking a preview tab or its "Keep Open" menu item.
     var onKeepTabOpen: ((UUID) -> Void)?
     var onCloseOtherTabs: ((UUID) -> Void)?
     var onCloseTabsToTheRight: ((UUID) -> Void)?
@@ -21,36 +14,28 @@ struct TabBarContentView: View {
     var onTabRenamed: (() -> Void)?
     var activeGroupID: UUID? = nil
     var paneLayoutStyle: PaneLayoutStyle = .lines
+    var leadingInset: CGFloat
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var reorderState = TabReorderState()
 
-    static let barHeight: CGFloat = 38
     static let horizontalInset: CGFloat = 4
 
-    private var tabRowCenteringTopPadding: CGFloat {
-        Self.rowCenteringTopPadding(style: paneLayoutStyle)
-    }
-
-    static func rowCenteringTopPadding(style: PaneLayoutStyle) -> CGFloat {
-        switch style {
-        case .lines:
-            return 0
-        case .cards:
-            return (SidebarContentView.modeChipCenterY - barHeight / 2) * 2
-        }
-    }
-
-    private var leadingInset: CGFloat {
-        switch paneLayoutStyle {
-        case .lines:
-            return Self.horizontalInset
-        case .cards:
-            return PaneLayoutGeometry.outerInsets(sidebarVisible: false, tabBarVisible: true, style: paneLayoutStyle).left
-        }
-    }
-
     static let newTabButtonSize = CGSize(width: 22.5, height: 19)
+
+    private var rowHeight: CGFloat {
+        switch paneLayoutStyle {
+        case .lines: return WindowHeaderLayout.height
+        case .cards: return WindowHeaderLayout.pillHeight
+        }
+    }
+
+    private var rowTop: CGFloat {
+        switch paneLayoutStyle {
+        case .lines: return 0
+        case .cards: return WindowHeaderLayout.pillTop
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -72,12 +57,6 @@ struct TabBarContentView: View {
                                 onShowAllTabs: onShowAllTabs,
                                 onTabRenamed: onTabRenamed,
                                 onDragChanged: { translation in
-                                    // Tab reorder: equivalent to the
-                                    // former SwiftUI `DragGesture.onChanged`,
-                                    // but driven by `ClickContainerNSView`
-                                    // so no `PlatformGroupContainer`
-                                    // compositing layer is created on top
-                                    // of the tab.
                                     guard tabs.count > 1, onMoveTab != nil else { return }
                                     if reorderState.draggedTabID == nil {
                                         reorderState.draggedTabID = tab.id
@@ -113,16 +92,6 @@ struct TabBarContentView: View {
                             .zIndex(reorderState.draggedTabID == tab.id ? 1 : 0)
                             .scaleEffect(reorderState.draggedTabID == tab.id ? 1.03 : 1.0)
                             .shadow(color: .black.opacity(reorderState.draggedTabID == tab.id ? 0.15 : 0), radius: 8)
-                            // NOTE: `.gesture(tabDragGesture(...))` was
-                            // removed here. SwiftUI's gesture machinery
-                            // synthesizes a `PlatformGroupContainer`
-                            // ancestor whose `mouseDown` is a no-op, and
-                            // that layer was intercepting clicks before
-                            // they could reach `ClickContainerNSView`.
-                            // Drag tracking is now handled inside
-                            // `ClickContainerNSView` via `mouseDragged`
-                            // / `mouseUp`, see `onDragChanged` /
-                            // `onDragEnded` above.
                             .accessibilityValue(AccessibilityID.TabBar.tabAtIndex(index))
                         }
                     }
@@ -144,19 +113,15 @@ struct TabBarContentView: View {
                     reorderState.reset()
                     scrollToActiveTab(proxy: proxy, animated: false)
                 }
-                .background(TabBarWheelBridge(onDoubleClickEmptyArea: onNewTab))
+                .background(TabBarWheelBridge())
                 .onPreferenceChange(TabFramePreferenceKey.self) { frames in
                     reorderState.tabFrames = frames
                 }
             }
-            .padding(.top, tabRowCenteringTopPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
 
             Spacer(minLength: 40)
-                .frame(height: 38)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { onNewTab?() }
 
             Button(action: { onNewTab?() }) {
                 Image(systemName: "plus")
@@ -164,25 +129,19 @@ struct TabBarContentView: View {
             }
             .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
             .frame(width: Self.newTabButtonSize.width, height: Self.newTabButtonSize.height)
-            .padding(.top, tabRowCenteringTopPadding)
             .padding(.horizontal, 8)
             .accessibilityIdentifier(AccessibilityID.TabBar.newTabButton)
         }
+        .frame(height: rowHeight)
+        .padding(.top, rowTop)
+        .frame(height: WindowHeaderLayout.height, alignment: .top)
         .padding(.leading, leadingInset)
         .padding(.trailing, Self.horizontalInset)
-        .frame(height: Self.barHeight)
-        .contentShape(Rectangle())
-        .modifier(TabBarBackgroundModifier(reduceTransparency: reduceTransparency))
         .clipped(antialiased: false)
-        // Make the strip a real container element. On a bare stack the
-        // identifier below is propagated to every child, and on macOS 27 it
-        // overrides the children's own identifiers (the "+" button surfaced
-        // as `calyx.tabBar` instead of `calyx.tabBar.newTabButton`).
+        // On macOS 27 an identifier on a bare stack overrides its children's identifiers; a container element keeps them.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.TabBar.container)
     }
-
-    // MARK: - Insertion Indicator
 
     private func insertionIndicator(slot: Int) -> some View {
         GeometryReader { geo in
@@ -206,8 +165,6 @@ struct TabBarContentView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Scroll Helpers
-
     private func scrollToActiveTab(proxy: ScrollViewProxy, animated: Bool) {
         guard let activeTabID else { return }
         DispatchQueue.main.async {
@@ -223,36 +180,16 @@ struct TabBarContentView: View {
 }
 
 private struct TabBarWheelBridge: NSViewRepresentable {
-    var onDoubleClickEmptyArea: (() -> Void)?
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onDoubleClickEmptyArea: onDoubleClickEmptyArea)
-    }
-
     func makeNSView(context: Context) -> WheelBridgeView {
-        let view = WheelBridgeView()
-        view.onDoubleClickEmptyArea = { context.coordinator.onDoubleClickEmptyArea?() }
-        return view
+        WheelBridgeView()
     }
 
-    func updateNSView(_ nsView: WheelBridgeView, context: Context) {
-        context.coordinator.onDoubleClickEmptyArea = onDoubleClickEmptyArea
-        nsView.onDoubleClickEmptyArea = { context.coordinator.onDoubleClickEmptyArea?() }
-    }
-
-    final class Coordinator {
-        var onDoubleClickEmptyArea: (() -> Void)?
-
-        init(onDoubleClickEmptyArea: (() -> Void)?) {
-            self.onDoubleClickEmptyArea = onDoubleClickEmptyArea
-        }
-    }
+    func updateNSView(_ nsView: WheelBridgeView, context: Context) {}
 }
 
 @MainActor
 private final class WheelBridgeView: NSView {
     nonisolated(unsafe) private var eventMonitor: Any?
-    var onDoubleClickEmptyArea: (() -> Void)?
 
     deinit {
         if let monitor = eventMonitor {
@@ -278,31 +215,12 @@ private final class WheelBridgeView: NSView {
 
     private func installMonitorIfNeeded() {
         guard eventMonitor == nil else { return }
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown]) { [weak self] event in
-            guard let self else { return event }
-            return self.handle(event: event)
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            return self.handleScrollWheel(event)
         }
     }
 
-    private func handle(event: NSEvent) -> NSEvent? {
-        guard event.window === self.window else { return event }
-        switch event.type {
-        case .scrollWheel:
-            return handleScrollWheel(event)
-        case .leftMouseDown:
-            return handleDoubleClick(event)
-        default:
-            return event
-        }
-    }
-
-    // Unaffected by the macOS 27 empty-strip hit-test change documented
-    // below on `handleDoubleClick`: `targetScrollView(for:)` only needs
-    // `enclosingScrollView` on whatever view is hit, and that resolves
-    // correctly to the tab strip's `NSScrollView` (height <= 48) on macOS
-    // 27 as well -- confirmed via the same diagnostic pass, the failure
-    // there was specific to the `NSClipView`/`NSScroller`/scroll-view-
-    // itself class check that only `handleDoubleClick` performed.
     private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
         guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
         guard let scrollView = targetScrollView(for: event) else { return event }
@@ -324,65 +242,11 @@ private final class WheelBridgeView: NSView {
         return nil
     }
 
-    // Empty-strip detection (macOS 27 finding):
-    // Previously this recognized "empty area" by requiring the hit-tested
-    // view to be `NSClipView`, `NSScroller`, or the `NSScrollView` itself
-    // -- the AppKit views a double-click on empty scroll content used to
-    // land on. On macOS 27 that hit-test instead lands on SwiftUI's own
-    // private compositing view (observed: `SwiftUI.PlatformGroupContainer`,
-    // nested inside `SwiftUI.HostingScrollView`/`HostingClipView`), which is
-    // none of those three AppKit classes, so the old check always failed
-    // and the double-click was silently swallowed with the window not
-    // zooming either (confirming no other monitor consumed it).
-    //
-    // Rather than special-case a SwiftUI-private class name that can
-    // change again on a future OS, "empty area" is now decided
-    // structurally:
-    // 1. The click point falls inside this bridge view's own bounds. The
-    //    bridge is installed as `.background(...)` of the tab strip's
-    //    `ScrollView`, so it is always laid out with that scroll view's
-    //    exact frame -- checking the bridge's own bounds is equivalent to
-    //    checking "inside the tab strip", independent of which AppKit/
-    //    SwiftUI class backs the scroll view internally.
-    // 2. No view on the path from the hit view up to the window's content
-    //    view is an interactive control that should own the click
-    //    instead: a tab's `ClickContainerNSView` (handles its own
-    //    single/double click, see `TabClickRecognizer.swift`), an
-    //    `NSControl` (covers `NSButton` and `NSTextField`, including the
-    //    rename field's `InlineEditorTextField`), or an `NSTextView` (that
-    //    field's editor).
-    private func handleDoubleClick(_ event: NSEvent) -> NSEvent? {
-        guard event.clickCount == 2 else { return event }
-        guard let window, let contentView = window.contentView else { return event }
-
-        let locationInSelf = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(locationInSelf) else { return event }
-
-        let locationInContent = contentView.convert(event.locationInWindow, from: nil)
-        guard let hitView = contentView.hitTest(locationInContent) else { return event }
-        guard !hasInteractiveAncestor(startingAt: hitView) else { return event }
-
-        onDoubleClickEmptyArea?()
-        return nil
-    }
-
-    private func hasInteractiveAncestor(startingAt hitView: NSView) -> Bool {
-        var current: NSView? = hitView
-        while let view = current {
-            if view is ClickContainerNSView || view is NSControl || view is NSTextView {
-                return true
-            }
-            current = view.superview
-        }
-        return false
-    }
-
     private func targetScrollView(for event: NSEvent) -> NSScrollView? {
         guard let window, let contentView = window.contentView else { return nil }
         let locationInContent = contentView.convert(event.locationInWindow, from: nil)
         guard let hitView = contentView.hitTest(locationInContent) else { return nil }
         guard let scrollView = hitView.enclosingScrollView else { return nil }
-        // Only intercept the compact horizontal tab strip scroller (not sidebar/main content).
         guard scrollView.contentView.bounds.height <= 48 else { return nil }
         return scrollView
     }
@@ -397,35 +261,6 @@ private struct GlassButtonModifier: ViewModifier {
         } else {
             content.buttonStyle(.glass)
         }
-    }
-}
-
-private struct TabBarBackgroundModifier: ViewModifier {
-    let reduceTransparency: Bool
-    @AppStorage("terminalGlassOpacity") private var glassOpacity = 0.7
-    @AppStorage("themeColorPreset") private var themePreset = "original"
-    @AppStorage("themeColorCustomHex") private var customHex = "#050D1C"
-    @State private var ghosttyProvider = GhosttyThemeProvider.shared
-
-    private var themeColor: NSColor {
-        ThemeColorPreset.resolve(
-            preset: themePreset,
-            customHex: customHex,
-            ghosttyBackground: ghosttyProvider.ghosttyBackground
-        )
-    }
-
-    private var chromeScheme: ColorScheme {
-        let tint = reduceTransparency ? GlassTheme.reducedTransparencyFill(for: themeColor) : GlassTheme.chromeTint(for: themeColor, glassOpacity: glassOpacity)
-        return ColorLuminance.prefersDarkText(for: tint) ? .light : .dark
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.colorScheme, chromeScheme)
-            .foregroundStyle(themePreset == "ghostty"
-                ? AnyShapeStyle(Color(nsColor: ghosttyProvider.ghosttyForeground))
-                : AnyShapeStyle(.primary))
     }
 }
 
@@ -626,7 +461,7 @@ private struct TabPillHeightModifier: ViewModifier {
         case .lines:
             content.padding(.vertical, 4)
         case .cards:
-            content.frame(height: SidebarContentView.modeChipHeight)
+            content.frame(height: WindowHeaderLayout.pillHeight)
         }
     }
 }

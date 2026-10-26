@@ -14,7 +14,7 @@ final class SplitContainerViewCardsTests: XCTestCase {
     }
 
     private var cardsInsets: NSEdgeInsets {
-        PaneLayoutGeometry.outerInsets(sidebarVisible: true, tabBarVisible: true, style: .cards)
+        PaneLayoutGeometry.outerInsets(cardTopFollowsHeaderPills: true, style: .cards)
     }
 
     private func makeFixture() -> Fixture {

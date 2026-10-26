@@ -22,11 +22,11 @@ final class PaneLayoutGeometryTests: XCTestCase {
     }
 
     private var cardsInsets: NSEdgeInsets {
-        PaneLayoutGeometry.outerInsets(sidebarVisible: true, tabBarVisible: true, style: .cards)
+        PaneLayoutGeometry.outerInsets(cardTopFollowsHeaderPills: true, style: .cards)
     }
 
     private var expectedCardsLeft: CGFloat { PaneGap.visible }
-    private var expectedCardsTop: CGFloat { max(0, PaneGap.visible - PaneLayoutGeometry.cardsChromeBottomInset) }
+    private var expectedCardsTop: CGFloat { 1 }
 
     func test_lineStyleValues() {
         let style = PaneLayoutStyle.lines
@@ -53,100 +53,82 @@ final class PaneLayoutGeometryTests: XCTestCase {
         XCTAssertEqual(PaneGap.visible, 12)
     }
 
-    func test_chromeInsetConstantsSanity() {
+    func test_trailingContentInset() {
         XCTAssertEqual(SidebarContentView.trailingContentInset, 12)
-        XCTAssertGreaterThan(PaneLayoutGeometry.cardsChromeBottomInset, 0)
-        XCTAssertLessThan(PaneLayoutGeometry.cardsChromeBottomInset, 19)
     }
 
-    func test_outerInsets_cards_sidebarAndTabBarVisible() {
+    func test_outerInsets_cards_followingPills() {
         assertInsets(
-            PaneLayoutGeometry.outerInsets(sidebarVisible: true, tabBarVisible: true, style: .cards),
-            top: expectedCardsTop, left: expectedCardsLeft, bottom: 12, right: 12
+            PaneLayoutGeometry.outerInsets(cardTopFollowsHeaderPills: true, style: .cards),
+            top: 1, left: 12, bottom: 12, right: 12
         )
     }
 
-    func test_outerInsets_cards_noSidebar_noTabBar() {
+    func test_outerInsets_cards_notFollowingPills() {
         assertInsets(
-            PaneLayoutGeometry.outerInsets(sidebarVisible: false, tabBarVisible: false, style: .cards),
+            PaneLayoutGeometry.outerInsets(cardTopFollowsHeaderPills: false, style: .cards),
             top: 12, left: 12, bottom: 12, right: 12
         )
     }
 
-    func test_outerInsets_cards_sidebarOnly() {
-        assertInsets(
-            PaneLayoutGeometry.outerInsets(sidebarVisible: true, tabBarVisible: false, style: .cards),
-            top: 12, left: expectedCardsLeft, bottom: 12, right: 12
+    func test_outerInsets_cards_gapBelowHeaderPillsEqualsGapAboveThem() {
+        XCTAssertEqual(
+            WindowHeaderLayout.height + cardsInsets.top - WindowHeaderLayout.pillBottom,
+            WindowHeaderLayout.pillTop,
+            accuracy: 0.0001
         )
+        assertWhole(cardsInsets.top, "cards top inset")
     }
 
-    func test_outerInsets_cards_tabBarOnly() {
-        assertInsets(
-            PaneLayoutGeometry.outerInsets(sidebarVisible: false, tabBarVisible: true, style: .cards),
-            top: expectedCardsTop, left: 12, bottom: 12, right: 12
-        )
+    func test_contentCardInsets_cards_matchOuterInsets() throws {
+        for follows in [false, true] {
+            let insets = try XCTUnwrap(PaneLayoutGeometry.contentCardInsets(cardTopFollowsHeaderPills: follows, style: .cards))
+            assertInsets(insets, top: follows ? 1 : 12, left: 12, bottom: 12, right: 12)
+        }
+    }
+
+    func test_contentCardInsets_lines_isNil() {
+        for follows in [false, true] {
+            XCTAssertNil(PaneLayoutGeometry.contentCardInsets(cardTopFollowsHeaderPills: follows, style: .lines))
+        }
     }
 
     func test_sidebarCardInsets_lines_isNil() {
-        XCTAssertNil(PaneLayoutGeometry.sidebarCardInsets(style: .lines))
+        for follows in [false, true] {
+            XCTAssertNil(PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: follows, style: .lines))
+        }
     }
 
-    func test_sidebarCardInsets_cards() throws {
-        let insets = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(style: .cards))
-        assertInsets(insets, top: expectedCardsTop, left: 12, bottom: 12, right: 0)
+    func test_sidebarCardInsets_cards_followingPills() throws {
+        let insets = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: true, style: .cards))
+        assertInsets(insets, top: 1, left: 12, bottom: 12, right: 0)
     }
 
-    func test_sidebarModeRowHeight_matchesTabBarHeight() {
-        XCTAssertEqual(PaneLayoutGeometry.sidebarModeRowHeight, TabBarContentView.barHeight)
+    func test_sidebarCardInsets_cards_notFollowingPills() throws {
+        let insets = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: false, style: .cards))
+        assertInsets(insets, top: 12, left: 12, bottom: 12, right: 0)
     }
 
-    func test_sidebarCard_topAndBottomAlignWithPaneCards() throws {
-        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(style: .cards))
-        XCTAssertEqual(
-            PaneLayoutGeometry.sidebarModeRowHeight + sidebar.top,
-            TabBarContentView.barHeight + cardsInsets.top,
-            accuracy: 0.0001
-        )
+    func test_sidebarCard_gapBelowHeaderPillsEqualsGapAboveThem() throws {
+        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: true, style: .cards))
+        XCTAssertEqual(WindowHeaderLayout.height + sidebar.top - WindowHeaderLayout.pillBottom, WindowHeaderLayout.pillTop, accuracy: 0.0001)
+        XCTAssertEqual(sidebar.top, cardsInsets.top, accuracy: 0.0001)
         XCTAssertEqual(sidebar.bottom, cardsInsets.bottom, accuracy: 0.0001)
     }
 
     func test_sidebarCard_gapsToWindowEdgesAndPaneCardsAreTheVisibleGap() throws {
-        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(style: .cards))
+        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: true, style: .cards))
         XCTAssertEqual(sidebar.left, PaneGap.visible, accuracy: 0.0001)
         XCTAssertEqual(sidebar.bottom, PaneGap.visible, accuracy: 0.0001)
         XCTAssertEqual(sidebar.right + cardsInsets.left, PaneGap.visible, accuracy: 0.0001)
     }
 
-    func test_cardsChromeBottomInset_isSpaceBelowTheChipsAndPills() {
-        let chipBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
-        XCTAssertEqual(PaneLayoutGeometry.cardsChromeBottomInset, TabBarContentView.barHeight - chipBottom, accuracy: 0.0001)
-    }
-
-    func test_tabPillsToPaneCardTop_isTheVisibleGap() {
-        let pillBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
-        XCTAssertEqual(TabBarContentView.barHeight + cardsInsets.top - pillBottom, PaneGap.visible, accuracy: 0.0001)
-    }
-
-    func test_modeChipsToSidebarCardTop_isTheVisibleGap() throws {
-        let sidebar = try XCTUnwrap(PaneLayoutGeometry.sidebarCardInsets(style: .cards))
-        let chipBottom = SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2
-        XCTAssertEqual(PaneLayoutGeometry.sidebarModeRowHeight + sidebar.top - chipBottom, PaneGap.visible, accuracy: 0.0001)
-    }
-
-    func test_tabRowContent_isCenteredOnTheModeChipLine_inCards() {
-        let padding = TabBarContentView.rowCenteringTopPadding(style: .cards)
-        XCTAssertEqual(TabBarContentView.barHeight / 2 + padding / 2, SidebarContentView.modeChipCenterY, accuracy: 0.0001)
-        XCTAssertEqual(TabBarContentView.rowCenteringTopPadding(style: .lines), 0)
-    }
-
     func test_outerInsets_lines_areZeroInEveryCombination() {
-        for sidebar in [false, true] {
-            for tabBar in [false, true] {
-                assertInsets(
-                    PaneLayoutGeometry.outerInsets(sidebarVisible: sidebar, tabBarVisible: tabBar, style: .lines),
-                    top: 0, left: 0, bottom: 0, right: 0
-                )
-            }
+        for follows in [false, true] {
+            assertInsets(
+                PaneLayoutGeometry.outerInsets(cardTopFollowsHeaderPills: follows, style: .lines),
+                top: 0, left: 0, bottom: 0, right: 0
+            )
         }
     }
 

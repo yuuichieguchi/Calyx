@@ -158,7 +158,7 @@ struct TabClickContainer<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ClickContainerNSView {
         let view = ClickContainerNSView()
-        let hosting = NSHostingView(rootView: AnyView(content))
+        let hosting = TabClickHostingView(rootView: AnyView(content))
         hosting.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -273,6 +273,8 @@ final class ClickContainerNSView: NSView {
     /// only activates for tab-body presses.
     private var pressTargetsTabBody: Bool = false
 
+    private var pressForwardedToSuper: Bool = false
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = false
@@ -285,6 +287,9 @@ final class ClickContainerNSView: NSView {
 
     override var isOpaque: Bool { false }
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         contextMenuProvider?()
@@ -352,6 +357,7 @@ final class ClickContainerNSView: NSView {
         mouseDownLocationInWindow = event.locationInWindow
         isDragging = false
         pressTargetsTabBody = false
+        pressForwardedToSuper = false
 
         if event.modifierFlags.contains(.control), let menu = menu(for: event) {
             // Clear the press location before popping the menu: its tracking
@@ -363,6 +369,7 @@ final class ClickContainerNSView: NSView {
         }
 
         guard isEnabled else {
+            pressForwardedToSuper = true
             super.mouseDown(with: event)
             return
         }
@@ -399,6 +406,7 @@ final class ClickContainerNSView: NSView {
         let hit = super.hitTest(pointInSuper)
 
         if let hit, hit !== self, hit !== hostingView {
+            pressForwardedToSuper = true
             super.mouseDown(with: event)
             return
         }
@@ -429,7 +437,9 @@ final class ClickContainerNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard isEnabled, pressTargetsTabBody, let start = mouseDownLocationInWindow else {
-            super.mouseDragged(with: event)
+            if pressForwardedToSuper {
+                super.mouseDragged(with: event)
+            }
             return
         }
 
@@ -462,17 +472,18 @@ final class ClickContainerNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let wasDragging = isDragging
-        // Reset state before invoking callbacks so re-entrant updates
-        // observe a clean baseline.
+        let wasForwardedToSuper = pressForwardedToSuper
         mouseDownLocationInWindow = nil
         isDragging = false
         let wasTabBody = pressTargetsTabBody
         pressTargetsTabBody = false
+        pressForwardedToSuper = false
 
         if wasDragging && wasTabBody {
             onDragEnded?()
         }
 
+        guard wasForwardedToSuper else { return }
         super.mouseUp(with: event)
     }
 
@@ -489,4 +500,10 @@ final class ClickContainerNSView: NSView {
         pressTargetsTabBody = false
         onDragCancelled?()
     }
+}
+
+final class TabClickHostingView: NSHostingView<AnyView> {
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

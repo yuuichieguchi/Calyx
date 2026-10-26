@@ -30,6 +30,7 @@ struct SidebarContentView: View {
     var onGroupColorChanged: (() -> Void)?
     var paneLayoutStyle: PaneLayoutStyle = .lines
     var paneCardPalette: PaneCardPalette = .initial
+    var cardTopFollowsHeaderPills: Bool = true
     var onWorkingFileSelected: ((String, GitFileEntry) -> Void)?
     var onCommitFileSelected: ((String, CommitFileEntry) -> Void)?
     /// Double-click in the Changes list: open the diff as a permanent tab.
@@ -52,11 +53,8 @@ struct SidebarContentView: View {
     var paneCwd: (UUID) -> String?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Namespace private var togglePillNS
     @State private var dragState = SidebarDragState()
 
-    /// The order and membership a drag's frozen layout depends on.
     private struct GroupStructure: Equatable {
         let id: UUID
         let tabIDs: [UUID]
@@ -75,41 +73,9 @@ struct SidebarContentView: View {
         )
     }
 
-    @ViewBuilder
-    private var togglePill: some View {
-        if reduceTransparency {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.gray.opacity(0.18))
-        } else {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.08))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-                }
-        }
-    }
-
     static let trailingContentInset: CGFloat = 12
-    static let modeChipFontSize: CGFloat = 12
-    static let modeChipVerticalPadding: CGFloat = 6
-    static let modeRowTopPadding: CGFloat = 8
-
-    static var modeChipHeight: CGFloat {
-        let font = NSFont.systemFont(ofSize: modeChipFontSize, weight: .medium)
-        return ceil(font.ascender - font.descender + font.leading) + modeChipVerticalPadding * 2
-    }
-
-    static var modeChipCenterY: CGFloat { modeRowTopPadding + modeChipHeight / 2 }
     private static let linesContentTopPadding: CGFloat = 10
     private static let cardsChangesTopPadding: CGFloat = 1
-
-    private var modeRowInsets: (leading: CGFloat, trailing: CGFloat) {
-        guard let card = PaneLayoutGeometry.sidebarCardInsets(style: paneLayoutStyle) else {
-            return (Self.trailingContentInset, Self.trailingContentInset)
-        }
-        return (card.left, card.right)
-    }
 
     private var changesTopPadding: CGFloat {
         switch paneLayoutStyle {
@@ -122,236 +88,130 @@ struct SidebarContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        sidebarMode = .tabs
-                    }
-                } label: {
-                    Text("Tabs")
-                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, Self.modeChipVerticalPadding)
-                        .background {
-                            if sidebarMode == .tabs {
-                                Color.clear
-                                    .overlay { togglePill }
-                                    .matchedGeometryEffect(id: "togglePill", in: togglePillNS)
-                            }
+            switch sidebarMode {
+            case .tabs:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                            GroupSectionView(
+                                group: group,
+                                isActiveGroup: group.id == activeGroupID,
+                                activeTabID: activeTabID,
+                                reduceTransparency: reduceTransparency,
+                                groupIndex: groupIndex,
+                                groupCount: groups.count,
+                                onGroupSelected: onGroupSelected,
+                                onTabSelected: onTabSelected,
+                                onCloseTab: onCloseTab,
+                                onKeepTabOpen: onKeepTabOpen,
+                                onCloseOtherTabs: onCloseOtherTabs,
+                                onCloseTabsToTheRight: onCloseTabsToTheRight,
+                                onShowAllTabs: onShowAllTabs,
+                                onGroupRenamed: onGroupRenamed,
+                                onTabRenamed: onTabRenamed,
+                                onCollapseToggled: onCollapseToggled,
+                                onCloseAllTabsInGroup: onCloseAllTabsInGroup,
+                                onCloseOtherGroups: onCloseOtherGroups,
+                                onCloseGroupsBelow: onCloseGroupsBelow,
+                                onGroupColorChanged: onGroupColorChanged,
+                                onMoveTab: onMoveTab,
+                                onMoveTabToGroup: onMoveTabToGroup,
+                                onMoveGroup: onMoveGroup,
+                                dragState: dragState,
+                                currentLayout: currentLayout
+                            )
+                            .modifier(SidebarGroupDragLiftModifier(
+                                dragState: dragState,
+                                groupID: group.id,
+                                tabIDs: group.tabs.map(\.id)
+                            ))
                         }
+                    }
+                    .coordinateSpace(.named(SidebarDragState.coordinateSpaceName))
+                    .onPreferenceChange(SidebarTabFramePreferenceKey.self) { frames in
+                        dragState.measuredTabFrames = frames
+                    }
+                    .onPreferenceChange(SidebarGroupHeaderFramePreferenceKey.self) { frames in
+                        dragState.measuredHeaderFrames = frames
+                    }
+                    .overlay(alignment: .topLeading) {
+                        SidebarDropIndicatorView(dragState: dragState)
+                            .allowsHitTesting(false)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+                .padding(.top, 10)
+                .onChange(of: groupStructure) { _, _ in
+                    dragState.reset()
+                }
+
+                Rectangle()
+                    .fill(Color.white.opacity(reduceTransparency ? 0.14 : 0.10))
+                    .frame(height: 1)
+                    .padding(.horizontal, 8)
+
+                Button(action: { onNewGroup?() }) {
+                    Label("New Group", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Tabs")
-                .accessibilityAddTraits(sidebarMode == .tabs ? [.isSelected] : [])
+                .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
+                .padding(.horizontal, Self.trailingContentInset)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier(AccessibilityID.Sidebar.newGroupButton)
 
-                Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        sidebarMode = .changes
-                    }
-                } label: {
-                    Text("Changes")
-                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, Self.modeChipVerticalPadding)
-                        .background {
-                            if sidebarMode == .changes {
-                                Color.clear
-                                    .overlay { togglePill }
-                                    .matchedGeometryEffect(id: "togglePill", in: togglePillNS)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Changes")
-                .accessibilityAddTraits(sidebarMode == .changes ? [.isSelected] : [])
+            case .changes:
+                GitChangesView(
+                    state: gitSidebarState,
+                    onWorkingFileSelected: onWorkingFileSelected,
+                    onCommitFileSelected: onCommitFileSelected,
+                    onWorkingFileOpenPinned: onWorkingFileOpenPinned,
+                    onCommitFileOpenPinned: onCommitFileOpenPinned,
+                    onRefresh: onRefreshGitStatus,
+                    onLoadMore: onLoadMoreCommits,
+                    onExpandCommit: onExpandCommit,
+                    onToggleRepoSection: onToggleGitRepoSection,
+                    onNewWorktreeTask: onNewWorktreeTask,
+                    onMergeWorktreeTask: onMergeWorktreeTask,
+                    onDiscardWorktreeTask: onDiscardWorktreeTask,
+                    onRetryRepoSection: onRetryGitRepoSection,
+                    onSelectRefFilter: onSelectRefFilter
+                )
+                .padding(.top, changesTopPadding)
 
-                Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        sidebarMode = .agents
-                    }
-                } label: {
-                    Text("Agents")
-                        .font(.system(size: Self.modeChipFontSize, weight: .medium, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, Self.modeChipVerticalPadding)
-                        .background {
-                            if sidebarMode == .agents {
-                                Color.clear
-                                    .overlay { togglePill }
-                                    .matchedGeometryEffect(id: "togglePill", in: togglePillNS)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Agents")
-                .accessibilityAddTraits(sidebarMode == .agents ? [.isSelected] : [])
-                .accessibilityIdentifier(AccessibilityID.Sidebar.agentModeButton)
-            }
-            .padding(.leading, modeRowInsets.leading)
-            .padding(.trailing, modeRowInsets.trailing)
-            .padding(.top, Self.modeRowTopPadding)
-            .opacity(GlassTheme.isInactiveWindowChrome(controlActiveState) ? 0.5 : 1.0)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Sidebar mode")
-            .accessibilityValue({
-                switch sidebarMode {
-                case .tabs: return "Tabs"
-                case .changes: return "Changes"
-                case .agents: return "Agents"
-                }
-            }())
-            .accessibilityIdentifier(AccessibilityID.Git.modeToggle)
-            .modifier(SidebarModeRowFrameModifier(style: paneLayoutStyle))
-
-            VStack(spacing: 0) {
-                switch sidebarMode {
-                case .tabs:
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
-                                GroupSectionView(
-                                    group: group,
-                                    isActiveGroup: group.id == activeGroupID,
-                                    activeTabID: activeTabID,
-                                    reduceTransparency: reduceTransparency,
-                                    groupIndex: groupIndex,
-                                    groupCount: groups.count,
-                                    onGroupSelected: onGroupSelected,
-                                    onTabSelected: onTabSelected,
-                                    onCloseTab: onCloseTab,
-                                    onKeepTabOpen: onKeepTabOpen,
-                                    onCloseOtherTabs: onCloseOtherTabs,
-                                    onCloseTabsToTheRight: onCloseTabsToTheRight,
-                                    onShowAllTabs: onShowAllTabs,
-                                    onGroupRenamed: onGroupRenamed,
-                                    onTabRenamed: onTabRenamed,
-                                    onCollapseToggled: onCollapseToggled,
-                                    onCloseAllTabsInGroup: onCloseAllTabsInGroup,
-                                    onCloseOtherGroups: onCloseOtherGroups,
-                                    onCloseGroupsBelow: onCloseGroupsBelow,
-                                    onGroupColorChanged: onGroupColorChanged,
-                                    onMoveTab: onMoveTab,
-                                    onMoveTabToGroup: onMoveTabToGroup,
-                                    onMoveGroup: onMoveGroup,
-                                    dragState: dragState,
-                                    currentLayout: currentLayout
-                                )
-                                .modifier(SidebarGroupDragLiftModifier(
-                                    dragState: dragState,
-                                    groupID: group.id,
-                                    tabIDs: group.tabs.map(\.id)
-                                ))
-                            }
-                        }
-                        .coordinateSpace(.named(SidebarDragState.coordinateSpaceName))
-                        .onPreferenceChange(SidebarTabFramePreferenceKey.self) { frames in
-                            dragState.measuredTabFrames = frames
-                        }
-                        .onPreferenceChange(SidebarGroupHeaderFramePreferenceKey.self) { frames in
-                            dragState.measuredHeaderFrames = frames
-                        }
-                        .overlay(alignment: .topLeading) {
-                            SidebarDropIndicatorView(dragState: dragState)
-                                .allowsHitTesting(false)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                    }
+            case .agents:
+                AgentStatusView(paneTitle: paneTitle, paneCwd: paneCwd)
                     .padding(.top, 10)
-                    .onChange(of: groupStructure) { _, _ in
-                        dragState.reset()
-                    }
-
-                    Rectangle()
-                        .fill(Color.white.opacity(reduceTransparency ? 0.14 : 0.10))
-                        .frame(height: 1)
-                        .padding(.horizontal, 8)
-
-                    Button(action: { onNewGroup?() }) {
-                        Label("New Group", systemImage: "folder.badge.plus")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                    }
-                    .modifier(GlassButtonModifier(reduceTransparency: reduceTransparency))
-                    .padding(.horizontal, Self.trailingContentInset)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier(AccessibilityID.Sidebar.newGroupButton)
-
-                case .changes:
-                    GitChangesView(
-                        state: gitSidebarState,
-                        onWorkingFileSelected: onWorkingFileSelected,
-                        onCommitFileSelected: onCommitFileSelected,
-                        onWorkingFileOpenPinned: onWorkingFileOpenPinned,
-                        onCommitFileOpenPinned: onCommitFileOpenPinned,
-                        onRefresh: onRefreshGitStatus,
-                        onLoadMore: onLoadMoreCommits,
-                        onExpandCommit: onExpandCommit,
-                        onToggleRepoSection: onToggleGitRepoSection,
-                        onNewWorktreeTask: onNewWorktreeTask,
-                        onMergeWorktreeTask: onMergeWorktreeTask,
-                        onDiscardWorktreeTask: onDiscardWorktreeTask,
-                        onRetryRepoSection: onRetryGitRepoSection,
-                        onSelectRefFilter: onSelectRefFilter
-                    )
-                    .padding(.top, changesTopPadding)
-
-                case .agents:
-                    AgentStatusView(paneTitle: paneTitle, paneCwd: paneCwd)
-                        .padding(.top, 10)
-                }
             }
-            .modifier(SidebarCardModifier(style: paneLayoutStyle, palette: paneCardPalette))
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.Sidebar.container)
+        .modifier(SidebarCardModifier(style: paneLayoutStyle, palette: paneCardPalette, cardTopFollowsHeaderPills: cardTopFollowsHeaderPills))
         .frame(minWidth: SidebarLayout.minWidth)
         .modifier(SidebarBackgroundModifier(reduceTransparency: reduceTransparency))
-        .accessibilityIdentifier(AccessibilityID.Sidebar.container)
-    }
-}
-
-private struct SidebarModeRowFrameModifier: ViewModifier {
-    let style: PaneLayoutStyle
-
-    func body(content: Content) -> some View {
-        switch style {
-        case .lines:
-            content
-        case .cards:
-            content.frame(height: PaneLayoutGeometry.sidebarModeRowHeight, alignment: .top)
-        }
     }
 }
 
 private struct SidebarCardModifier: ViewModifier {
     let style: PaneLayoutStyle
     let palette: PaneCardPalette
+    let cardTopFollowsHeaderPills: Bool
 
     func body(content: Content) -> some View {
-        if let insets = PaneLayoutGeometry.sidebarCardInsets(style: style) {
+        if let insets = PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: cardTopFollowsHeaderPills, style: style) {
             content
                 .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
                         .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(AccessibilityID.Sidebar.card)
                 .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
         } else {
             content

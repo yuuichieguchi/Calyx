@@ -5,6 +5,8 @@ import XCTest
 
 final class TabManagementUITests: CalyxUITestCase {
 
+    override var additionalLaunchArguments: [String] { ["-AppleActionOnDoubleClick", "Maximize"] }
+
     func test_initialState_hasOneTab() {
         let tabCount = countTabBarTabs()
         XCTAssertEqual(tabCount, 1, "Initial state should have exactly one tab")
@@ -66,85 +68,91 @@ final class TabManagementUITests: CalyxUITestCase {
         )
     }
 
-    /// Regression guard for a macOS 27 bug: double-clicking the EMPTY area
-    /// of the tab strip (right of the last tab, left of the "+" button)
-    /// stopped creating a new tab. See `WheelBridgeView.handleDoubleClick`
-    /// in `Calyx/Views/TabBar/TabBarContentView.swift` -- the "+" button
-    /// (a separate SwiftUI control) is unaffected, which made this easy
-    /// to miss.
-    func test_doubleClickEmptyTabBarArea_createsNewTab() {
-        let initialTabCount = countTabBarTabs()
-        XCTAssertEqual(initialTabCount, 1, "Should start with exactly one tab")
+    private func emptyHeaderCoordinate(in window: XCUIElement) -> XCUICoordinate? {
+        guard let lastTab = tabBarTabsQuery().allElementsBoundByIndex.max(by: { $0.frame.maxX < $1.frame.maxX }) else {
+            XCTFail("Should find at least one tab element")
+            return nil
+        }
+        let newTabButton = app.buttons["calyx.tabBar.newTabButton"]
+        XCTAssertTrue(waitFor(newTabButton), "New tab '+' button should exist")
+        let lastTabFrame = lastTab.frame
+        let newTabButtonFrame = newTabButton.frame
+        let targetX = (lastTabFrame.maxX + newTabButtonFrame.minX) / 2
+        let targetY = lastTabFrame.midY
+        XCTAssertGreaterThan(newTabButtonFrame.minX - lastTabFrame.maxX, 16, "There must be empty header space between the last tab and '+'")
+        let windowFrame = window.frame
+        return window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: targetX - windowFrame.minX, dy: targetY - windowFrame.minY))
+    }
 
+    private func waitForWindowFrame(_ window: XCUIElement, toDifferFrom frame: CGRect, timeout: TimeInterval = 3) -> CGRect {
+        let deadline = Date().addingTimeInterval(timeout)
+        var observed = window.frame
+        while observed == frame, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            observed = window.frame
+        }
+        return observed
+    }
+
+    private func waitForWindowFrame(_ window: XCUIElement, toEqual frame: CGRect, timeout: TimeInterval = 3) -> CGRect {
+        let deadline = Date().addingTimeInterval(timeout)
+        var observed = window.frame
+        while observed != frame, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            observed = window.frame
+        }
+        return observed
+    }
+
+    func test_doubleClickEmptyTabStripArea_zoomsWindow() {
+        XCTAssertEqual(countTabBarTabs(), 1, "Should start with exactly one tab")
         let window = app.windows.firstMatch
         XCTAssertTrue(waitFor(window), "App window should exist")
         let initialWindowFrame = window.frame
 
-        let lastTab = tabBarTabsQuery().allElementsBoundByIndex.last
-        XCTAssertNotNil(lastTab, "Should find at least one tab element")
-        guard let lastTab else { return }
-        let lastTabFrame = lastTab.frame
+        guard let target = emptyHeaderCoordinate(in: window) else { return }
+        target.doubleClick()
 
-        // Raw literal, matching this file's own convention -- see
-        // `tabBarTabsQuery()`/`groupHeadersQuery()` above -- since the
-        // production `AccessibilityID` enum lives in `Calyx/Helpers/`,
-        // which is not part of the CalyxUITests target's sources.
-        let newTabButton = app.buttons["calyx.tabBar.newTabButton"]
-        XCTAssertTrue(waitFor(newTabButton), "New tab '+' button should exist")
-        let newTabButtonFrame = newTabButton.frame
+        let zoomedFrame = waitForWindowFrame(window, toDifferFrom: initialWindowFrame)
+        XCTAssertNotEqual(zoomedFrame, initialWindowFrame, "Double-clicking the empty header must zoom the window")
+        XCTAssertEqual(countTabBarTabs(), 1, "Double-clicking the empty header must not create a tab")
 
-        // 40pt to the right of the last tab's trailing edge, vertically
-        // centered on the tab, but clamped to stay left of the "+"
-        // button's frame AND the 40pt `Spacer` immediately preceding it
-        // (which has its own, unaffected, `onTapGesture(count: 2)`), so
-        // the point can only land inside the NSScrollView-backed empty
-        // strip area that the bug actually affects.
-        let preferredX = lastTabFrame.maxX + 40
-        let safeMargin: CGFloat = 4
-        let spacerWidth: CGFloat = 40
-        let targetX = min(preferredX, newTabButtonFrame.minX - spacerWidth - safeMargin)
-        let targetY = lastTabFrame.midY
+        guard let restoreTarget = emptyHeaderCoordinate(in: window) else { return }
+        restoreTarget.doubleClick()
 
-        XCTAssertLessThan(
-            targetX, newTabButtonFrame.minX - spacerWidth,
-            "Chosen click point must stay left of the '+' button AND its preceding Spacer"
-        )
-        XCTAssertGreaterThan(
-            targetX, lastTabFrame.maxX,
-            "Chosen click point must stay right of the last tab's trailing edge (i.e. empty strip area)"
-        )
-        XCTAssertFalse(
-            newTabButtonFrame.contains(CGPoint(x: targetX, y: targetY)),
-            "Chosen click point must not be inside the '+' button's frame"
-        )
+        let restoredFrame = waitForWindowFrame(window, toEqual: initialWindowFrame)
+        XCTAssertEqual(restoredFrame, initialWindowFrame, "Double-clicking again must restore the window frame")
+        XCTAssertEqual(countTabBarTabs(), 1)
+    }
 
-        print("[test_doubleClickEmptyTabBarArea_createsNewTab] initialWindowFrame=\(initialWindowFrame) " +
-              "lastTabFrame=\(lastTabFrame) newTabButtonFrame=\(newTabButtonFrame) " +
-              "target=(\(targetX), \(targetY))")
+    func test_doubleClickTabBarTab_startsRename_withoutZoomingWindow() {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitFor(window), "App window should exist")
+        let initialWindowFrame = window.frame
+        let tab = tabBarTabsQuery().firstMatch
+        XCTAssertTrue(waitFor(tab), "A tab bar tab should exist")
 
-        // `XCUIElement.frame` and `XCUIElement.coordinate` share the same
-        // top-left-origin, absolute-screen-point space; anchoring on the
-        // window (not `app`, which has no real frame and crashes here --
-        // see `CockpitApprovalE2ETests`'s header comment on the same
-        // pitfall) converts the absolute target point into an offset from
-        // the window's own zero-normalized coordinate.
-        let targetCoordinate = window.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(
-                dx: targetX - initialWindowFrame.minX,
-                dy: targetY - initialWindowFrame.minY
-            ))
+        tab.doubleClick()
 
-        targetCoordinate.doubleClick()
+        let textField = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "calyx.tabBar.tabNameTextField."))
+            .firstMatch
+        XCTAssertTrue(waitFor(textField), "Double-clicking a tab must start renaming it")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(window.frame, initialWindowFrame, "Double-clicking a tab must not zoom the window")
+    }
 
-        let observedCount = waitForCount({ self.countTabBarTabs() }, toEqual: initialTabCount + 1, timeout: 3)
-        XCTAssertEqual(
-            observedCount, initialTabCount + 1,
-            "Double-clicking the empty tab strip area should create exactly one new tab"
-        )
+    func test_dragEmptyHeaderSpot_movesWindow() {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitFor(window), "App window should exist")
+        let initialWindowFrame = window.frame
 
-        XCTAssertEqual(
-            window.frame, initialWindowFrame,
-            "Double-clicking the empty tab strip area must not resize/zoom the window"
-        )
+        guard let start = emptyHeaderCoordinate(in: window) else { return }
+        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 40)))
+
+        let movedFrame = waitForWindowFrame(window, toDifferFrom: initialWindowFrame)
+        XCTAssertNotEqual(movedFrame.origin, initialWindowFrame.origin, "Dragging the empty header must move the window")
+        XCTAssertEqual(movedFrame.size, initialWindowFrame.size, "Dragging the header must not resize the window")
     }
 }

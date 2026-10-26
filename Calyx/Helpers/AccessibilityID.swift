@@ -20,6 +20,7 @@ enum AccessibilityID {
     }
     enum Sidebar {
         static let container = "calyx.sidebar"
+        static let card = "calyx.sidebar.card"
         static let newGroupButton = "calyx.sidebar.newGroupButton"
         static let agentModeButton = "calyx.sidebar.agentModeButton"
         static func group(_ id: UUID) -> String { "calyx.sidebar.group.\(id.uuidString)" }

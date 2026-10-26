@@ -21,6 +21,7 @@ final class FakeSelectionReader: SelectionReading {
     func readSelection() -> (text: String, tlPxX: Double, tlPxY: Double)? { _readSelection }
     func cellDimensions() -> (cellW: Double, cellH: Double, cols: Int)? { _cellDimensions }
     func cursorPixelPosition() -> (x: Double, y: Double)? { _cursorPixelPosition }
+    func contentScale() -> Double? { 1 }
 }
 
 @MainActor
