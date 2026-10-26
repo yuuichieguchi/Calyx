@@ -94,7 +94,25 @@ enum GlassTheme {
     }
 
     static func cardBorder(for themeColor: NSColor) -> NSColor {
-        contrastColor(for: themeColor, minimumContrast: cardBorderMinimumContrast)
+        let theme = srgbComponents(themeColor)
+        let contrast = srgbComponents(contrastColor(for: themeColor, minimumContrast: cardBorderMinimumContrast))
+        let alpha = zip(contrast, theme).map(requiredAlpha).max() ?? 0
+        guard alpha > 1e-6 else {
+            return NSColor(srgbRed: contrast[0], green: contrast[1], blue: contrast[2], alpha: 1)
+        }
+        let paint = zip(contrast, theme).map { min(max($1 + ($0 - $1) / alpha, 0), 1) }
+        return NSColor(srgbRed: paint[0], green: paint[1], blue: paint[2], alpha: alpha)
+    }
+
+    private static func srgbComponents(_ color: NSColor) -> [CGFloat] {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        return [srgb.redComponent, srgb.greenComponent, srgb.blueComponent]
+    }
+
+    private static func requiredAlpha(composite: CGFloat, backdrop: CGFloat) -> CGFloat {
+        if composite > backdrop + 1e-6 { return (composite - backdrop) / (1 - backdrop) }
+        if composite < backdrop - 1e-6 { return (backdrop - composite) / backdrop }
+        return 0
     }
 
     static func contrastColor(for themeColor: NSColor, minimumContrast: CGFloat) -> NSColor {
