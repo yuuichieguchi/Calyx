@@ -42,7 +42,8 @@ struct QuickTerminalContentView: View {
                 } else {
                     Color.clear
                         .modifier(GlassInactiveTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
-                        .glassEffect(.clear.tint(Color(nsColor: GlassTheme.chromeTint(for: themeColor, glassOpacity: glassOpacity))), in: .rect)
+                        .glassEffect(GlassTheme.sheetGlass, in: .rect)
+                        .modifier(GlassThemeTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
                 }
             }
             .ignoresSafeArea()

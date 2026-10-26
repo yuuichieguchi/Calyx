@@ -756,7 +756,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         registerNotificationObservers()
         startScreenPollTask()
         window.layoutIfNeeded()
-        syncWindowChrome()
+        updateTrafficLightsTrailingX()
     }
 
     @available(*, unavailable)
@@ -5694,7 +5694,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        syncWindowChrome()
+        updateTrafficLightsTrailingX()
         layoutMissionMapHostingView()
     }
 
@@ -5723,21 +5723,13 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         guard windowChromeState.isFullScreen != isFullScreen else { return }
         windowChromeState.isFullScreen = isFullScreen
         updateTrafficLightsTrailingX()
-        refreshHostingView()
         layoutMissionMapHostingView()
     }
 
-    private func syncWindowChrome() {
-        guard updateTrafficLightsTrailingX() else { return }
-        refreshHostingView()
-    }
-
-    @discardableResult
-    private func updateTrafficLightsTrailingX() -> Bool {
+    private func updateTrafficLightsTrailingX() {
         let trailingX = measuredTrafficLightsTrailingX()
-        guard windowChromeState.trafficLightsTrailingX != trailingX else { return false }
+        guard windowChromeState.trafficLightsTrailingX != trailingX else { return }
         windowChromeState.trafficLightsTrailingX = trailingX
-        return true
     }
 
     private func measuredTrafficLightsTrailingX() -> CGFloat? {
@@ -5753,7 +5745,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
-        syncWindowChrome()
+        updateTrafficLightsTrailingX()
         layoutMissionMapHostingView()
         trackedFullScreen = true
         if !isRestoring {
@@ -5763,7 +5755,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        syncWindowChrome()
+        updateTrafficLightsTrailingX()
         layoutMissionMapHostingView()
         guard !isClosingForShutdown else { return }
         trackedFullScreen = false

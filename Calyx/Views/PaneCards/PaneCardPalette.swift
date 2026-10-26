@@ -5,11 +5,11 @@ struct PaneCardPalette: Equatable {
     let title: NSColor
     let icon: NSColor
 
-    static let initial = make(terminalForeground: .white)
+    static let initial = make(themeColor: ThemeColorPreset.original.color, terminalForeground: .white)
 
-    static func make(terminalForeground: NSColor) -> PaneCardPalette {
+    static func make(themeColor: NSColor, terminalForeground: NSColor) -> PaneCardPalette {
         PaneCardPalette(
-            border: terminalForeground.withAlphaComponent(0.18),
+            border: GlassTheme.cardBorder(for: themeColor),
             title: terminalForeground.withAlphaComponent(0.85),
             icon: terminalForeground.withAlphaComponent(0.60)
         )

@@ -101,7 +101,7 @@ struct MainContentView: View {
                 style: paneLayoutStyle
             ),
             cornerRadius: paneLayoutStyle.cornerRadius,
-            palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground)
+            palette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground)
         )
     }
 
@@ -147,7 +147,7 @@ struct MainContentView: View {
                             onCloseGroupsBelow: onCloseGroupsBelow,
                             onGroupColorChanged: onGroupColorChanged,
                             paneLayoutStyle: paneLayoutStyle,
-                            paneCardPalette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
+                            paneCardPalette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground),
                             cardTopFollowsHeaderPills: cardTopFollowsHeaderPills,
                             onWorkingFileSelected: onWorkingFileSelected,
                             onCommitFileSelected: onCommitFileSelected,
@@ -239,7 +239,7 @@ struct MainContentView: View {
                                             cardTopFollowsHeaderPills: cardTopFollowsHeaderPills,
                                             style: paneLayoutStyle
                                         ),
-                                        palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
+                                        palette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground),
                                         paneLayoutStyle: paneLayoutStyle
                                     )
                                     .onDrop(of: [.fileURL], delegate: TerminalDropDelegate(splitContainerView: splitContainerView))
@@ -305,7 +305,8 @@ struct MainContentView: View {
                 } else {
                     Color.clear
                         .modifier(GlassInactiveTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
-                        .glassEffect(.clear.tint(Color(nsColor: GlassTheme.chromeTint(for: themeColor, glassOpacity: glassOpacity))), in: .rect)
+                        .glassEffect(GlassTheme.sheetGlass, in: .rect)
+                        .modifier(GlassThemeTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
                 }
             }
             .ignoresSafeArea()
