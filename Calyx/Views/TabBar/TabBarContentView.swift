@@ -188,7 +188,7 @@ private struct TabBarWheelBridge: NSViewRepresentable {
 }
 
 @MainActor
-private final class WheelBridgeView: NSView {
+final class WheelBridgeView: NSView {
     nonisolated(unsafe) private var eventMonitor: Any?
 
     deinit {
@@ -221,7 +221,7 @@ private final class WheelBridgeView: NSView {
         }
     }
 
-    private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
+    func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
         guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
         guard let scrollView = targetScrollView(for: event) else { return event }
         guard let documentView = scrollView.documentView else { return event }
@@ -243,9 +243,9 @@ private final class WheelBridgeView: NSView {
     }
 
     private func targetScrollView(for event: NSEvent) -> NSScrollView? {
-        guard let window, let contentView = window.contentView else { return nil }
-        let locationInContent = contentView.convert(event.locationInWindow, from: nil)
-        guard let hitView = contentView.hitTest(locationInContent) else { return nil }
+        guard let frameView = window?.contentView?.superview else { return nil }
+        let locationInFrame = frameView.convert(event.locationInWindow, from: nil)
+        guard let hitView = frameView.hitTest(locationInFrame) else { return nil }
         guard let scrollView = hitView.enclosingScrollView else { return nil }
         guard scrollView.contentView.bounds.height <= 48 else { return nil }
         return scrollView
