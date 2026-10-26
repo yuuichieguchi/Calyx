@@ -49,14 +49,14 @@ enum PaneLayoutGeometry {
 
     static let minPaneSize: CGFloat = 50
 
-    static func outerInsets(sidebarVisible: Bool, tabBarVisible: Bool, style: PaneLayoutStyle) -> NSEdgeInsets {
+    static func outerInsets(cardTopFollowsHeaderPills: Bool, style: PaneLayoutStyle) -> NSEdgeInsets {
         switch style {
         case .lines:
             return NSEdgeInsetsZero
         case .cards:
             let gap = PaneGap.visible
             return NSEdgeInsets(
-                top: tabBarVisible ? max(0, gap - cardsChromeBottomInset) : gap,
+                top: cardsTopInset(cardTopFollowsHeaderPills: cardTopFollowsHeaderPills),
                 left: gap,
                 bottom: gap,
                 right: gap
@@ -64,34 +64,33 @@ enum PaneLayoutGeometry {
         }
     }
 
-    static func contentCardInsets(sidebarVisible: Bool, tabBarVisible: Bool, style: PaneLayoutStyle) -> NSEdgeInsets? {
+    static func contentCardInsets(cardTopFollowsHeaderPills: Bool, style: PaneLayoutStyle) -> NSEdgeInsets? {
         switch style {
         case .lines:
             return nil
         case .cards:
-            return outerInsets(sidebarVisible: sidebarVisible, tabBarVisible: tabBarVisible, style: style)
+            return outerInsets(cardTopFollowsHeaderPills: cardTopFollowsHeaderPills, style: style)
         }
     }
 
-    static var sidebarModeRowHeight: CGFloat { TabBarContentView.barHeight }
-
-    static var cardsChromeBottomInset: CGFloat {
-        TabBarContentView.barHeight - (SidebarContentView.modeChipCenterY + SidebarContentView.modeChipHeight / 2)
-    }
-
-    static func sidebarCardInsets(style: PaneLayoutStyle) -> NSEdgeInsets? {
+    static func sidebarCardInsets(cardTopFollowsHeaderPills: Bool, style: PaneLayoutStyle) -> NSEdgeInsets? {
         switch style {
         case .lines:
             return nil
         case .cards:
             let gap = PaneGap.visible
             return NSEdgeInsets(
-                top: max(0, gap - cardsChromeBottomInset),
+                top: cardsTopInset(cardTopFollowsHeaderPills: cardTopFollowsHeaderPills),
                 left: gap,
                 bottom: gap,
                 right: 0
             )
         }
+    }
+
+    private static func cardsTopInset(cardTopFollowsHeaderPills: Bool) -> CGFloat {
+        guard cardTopFollowsHeaderPills else { return PaneGap.visible }
+        return WindowHeaderLayout.pillBottom + WindowHeaderLayout.pillTop - WindowHeaderLayout.height
     }
 
     static func contentRect(bounds: CGRect, insets: NSEdgeInsets) -> CGRect {

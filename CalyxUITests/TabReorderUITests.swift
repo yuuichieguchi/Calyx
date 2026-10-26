@@ -73,22 +73,18 @@ final class TabReorderUITests: CalyxUITestCase {
     // MARK: - Tab Bar Reorder
 
     func test_dragTabBarTab_reordersCorrectly() {
-        // Arrange: create 3 tabs total (1 initial + 2 new)
         createTabs(count: 2)
         XCTAssertEqual(countTabBarTabs(), 3, "Should have 3 tabs before drag")
 
-        // Capture the identifier of the tab currently at index 0
         guard let firstTabElement = tabBarTab(atIndex: 0) else {
             return XCTFail("Tab at index 0 should exist")
         }
         let originalFirstTabID = firstTabElement.identifier
 
-        // Also capture the tab at index 2 to know the drag target position
         guard let thirdTabElement = tabBarTab(atIndex: 2) else {
             return XCTFail("Tab at index 2 should exist")
         }
 
-        // Act: drag the first tab to the right, past the third tab.
         // `press(forDuration:thenDragTo:)` delivers ZERO synthetic mouse
         // events to the app-under-test on this Xcode/macOS toolchain
         // (field-verified via mouseDown/mouseDragged/mouseUp
@@ -96,12 +92,12 @@ final class TabReorderUITests: CalyxUITestCase {
         // NSEvent local monitor: neither ever fired). `click(forDuration:
         // thenDragTo:)` is the same click-and-hold-then-drag gesture via
         // a different XCTest code path and does deliver events.
+        let window = app.windows.firstMatch
+        let initialWindowFrame = window.frame
         firstTabElement.click(forDuration: 0.2, thenDragTo: thirdTabElement)
 
-        // Allow the reorder animation to settle
         Thread.sleep(forTimeInterval: 1.0)
 
-        // Assert: the tab that was originally first should no longer be at index 0
         let newFirstTabID = tabBarTabIdentifier(atIndex: 0)
         XCTAssertNotNil(newFirstTabID, "A tab should exist at index 0 after reorder")
         XCTAssertNotEqual(
@@ -109,7 +105,6 @@ final class TabReorderUITests: CalyxUITestCase {
             "After dragging the first tab past the third, a different tab should now occupy index 0"
         )
 
-        // The original first tab should now be at index 1 or 2
         let tabAtIndex1 = tabBarTabIdentifier(atIndex: 1)
         let tabAtIndex2 = tabBarTabIdentifier(atIndex: 2)
         let originalTabMoved = (tabAtIndex1 == originalFirstTabID) || (tabAtIndex2 == originalFirstTabID)
@@ -117,6 +112,7 @@ final class TabReorderUITests: CalyxUITestCase {
             originalTabMoved,
             "The original first tab should have moved to index 1 or 2"
         )
+        XCTAssertEqual(window.frame, initialWindowFrame, "Dragging a tab must not move the window")
     }
 
     // MARK: - Sidebar Reorder

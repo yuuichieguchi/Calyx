@@ -73,19 +73,136 @@ enum GlassTheme {
         state == .inactive
     }
 
-    /// Derive the inactive-window tint overlay color: theme color hue/saturation/brightness
-    /// preserved as-is, full opacity.
-    static func inactiveOverlayColor(for themeColor: NSColor) -> NSColor {
+    static let sheetGlass: Glass = .clear
+
+    static func sheetTintColor(for themeColor: NSColor) -> NSColor {
         let hsb = toHSB(themeColor)
-        return NSColor(hue: hsb.hue, saturation: min(hsb.saturation * 1.0, 1.0), brightness: hsb.brightness, alpha: 1.0)
+        let saturation = hsb.saturation < 0.05 ? 0 : hsb.saturation
+        return NSColor(hue: hsb.hue, saturation: saturation, brightness: hsb.brightness, alpha: 1.0)
     }
 
-    /// Opacity for the inactive-window tint overlay: matches the active-state chrome tint's own alpha.
+    static func sheetTintOpacity(for glassOpacity: Double) -> Double {
+        chromeTintOpacity(for: glassOpacity)
+    }
+
+    static func inactiveOverlayColor(for themeColor: NSColor) -> NSColor {
+        sheetTintColor(for: themeColor)
+    }
+
     static func inactiveOverlayOpacity(for glassOpacity: Double) -> Double {
         chromeTintOpacity(for: glassOpacity)
     }
 
-    // HSB extraction helper
+    static func cardBorder(for themeColor: NSColor) -> NSColor {
+        contrastColor(for: themeColor, minimumContrast: cardBorderMinimumContrast)
+    }
+
+    static func contrastColor(for themeColor: NSColor, minimumContrast: CGFloat) -> NSColor {
+        let hsb = toHSB(themeColor)
+        let isNeutral = hsb.saturation < 0.05
+        let origin = CardBorderPoint(
+            saturation: isNeutral ? 0 : hsb.saturation,
+            brightness: hsb.brightness
+        )
+        let isFeasible = { (point: CardBorderPoint) in
+            meetsContrast(point, hue: hsb.hue, against: themeColor, minimumContrast: minimumContrast)
+        }
+        let best = isNeutral
+            ? nearestFeasiblePoint(saturations: [0], origin: origin, isFeasible: isFeasible)
+            : nearestFeasiblePointRefined(origin: origin, isFeasible: isFeasible)
+        return cardBorderColor(best, hue: hsb.hue)
+    }
+
+    static let cardBorderMinimumContrast: CGFloat = 2.0
+    private static let cardBorderSaturationSteps = 64
+    private static let cardBorderRefinementSubsteps = 16
+    private static let cardBorderBisectionIterations = 32
+
+    private struct CardBorderPoint {
+        let saturation: CGFloat
+        let brightness: CGFloat
+
+        func distance(to other: CardBorderPoint) -> CGFloat {
+            hypot(saturation - other.saturation, brightness - other.brightness)
+        }
+    }
+
+    private static func cardBorderColor(_ point: CardBorderPoint, hue: CGFloat) -> NSColor {
+        NSColor(hue: hue, saturation: point.saturation, brightness: point.brightness, alpha: 1)
+    }
+
+    private static func meetsContrast(
+        _ point: CardBorderPoint,
+        hue: CGFloat,
+        against themeColor: NSColor,
+        minimumContrast: CGFloat
+    ) -> Bool {
+        ColorLuminance.contrastRatio(cardBorderColor(point, hue: hue), themeColor) >= minimumContrast
+    }
+
+    private static func nearestFeasiblePointRefined(
+        origin: CardBorderPoint,
+        isFeasible: (CardBorderPoint) -> Bool
+    ) -> CardBorderPoint {
+        let step = 1 / CGFloat(cardBorderSaturationSteps)
+        let coarseSaturations = (0...cardBorderSaturationSteps).map { CGFloat($0) * step }
+        let coarse = nearestFeasiblePoint(saturations: coarseSaturations, origin: origin, isFeasible: isFeasible)
+        let fineStep = step / CGFloat(cardBorderRefinementSubsteps)
+        let fineSaturations = (-cardBorderRefinementSubsteps...cardBorderRefinementSubsteps)
+            .map { coarse.saturation + CGFloat($0) * fineStep }
+            .filter { (0...1).contains($0) }
+        let fine = nearestFeasiblePoint(saturations: fineSaturations, origin: origin, isFeasible: isFeasible)
+        return fine.distance(to: origin) < coarse.distance(to: origin) ? fine : coarse
+    }
+
+    private static func nearestFeasiblePoint(
+        saturations: [CGFloat],
+        origin: CardBorderPoint,
+        isFeasible: (CardBorderPoint) -> Bool
+    ) -> CardBorderPoint {
+        let achromaticExtreme = CardBorderPoint(saturation: 0, brightness: isFeasible(CardBorderPoint(saturation: 0, brightness: 1)) ? 1 : 0)
+        return saturations
+            .flatMap { feasibleBrightnessBoundaries(saturation: $0, origin: origin, isFeasible: isFeasible) }
+            .reduce(achromaticExtreme) { $1.distance(to: origin) < $0.distance(to: origin) ? $1 : $0 }
+    }
+
+    private static func feasibleBrightnessBoundaries(
+        saturation: CGFloat,
+        origin: CardBorderPoint,
+        isFeasible: (CardBorderPoint) -> Bool
+    ) -> [CardBorderPoint] {
+        func isFeasibleAt(_ brightness: CGFloat) -> Bool {
+            isFeasible(CardBorderPoint(saturation: saturation, brightness: brightness))
+        }
+        let brightnesses: [CGFloat]
+        if isFeasibleAt(origin.brightness) {
+            brightnesses = [origin.brightness]
+        } else {
+            brightnesses = [1, 0]
+                .filter { isFeasibleAt($0) }
+                .map { bisectFeasibleBoundary(feasible: $0, infeasible: origin.brightness, isFeasibleAt) }
+        }
+        return brightnesses.map { CardBorderPoint(saturation: saturation, brightness: $0) }
+    }
+
+    private static func bisectFeasibleBoundary(
+        feasible: CGFloat,
+        infeasible: CGFloat,
+        _ isFeasibleAt: (CGFloat) -> Bool
+    ) -> CGFloat {
+        var feasible = feasible
+        var infeasible = infeasible
+        for _ in 0..<cardBorderBisectionIterations {
+            let middle = (feasible + infeasible) / 2
+            if isFeasibleAt(middle) {
+                feasible = middle
+            } else {
+                infeasible = middle
+            }
+        }
+        return feasible
+    }
+
     private static func toHSB(_ color: NSColor) -> (hue: CGFloat, saturation: CGFloat, brightness: CGFloat) {
         let converted = color.usingColorSpace(.sRGB) ?? color
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -181,6 +298,19 @@ struct GlassAtmosphereBackground: ViewModifier {
 /// the host view's frame (coverage is set by what you attach it to, not by options
 /// here), and the glass or flat fill it dims must be chained after it so the tint
 /// sits in front of that fill, not behind it.
+struct GlassThemeTintModifier: ViewModifier {
+    let themeColor: NSColor
+    let glassOpacity: Double
+
+    func body(content: Content) -> some View {
+        content.overlay(
+            Color(nsColor: GlassTheme.sheetTintColor(for: themeColor))
+                .opacity(GlassTheme.sheetTintOpacity(for: glassOpacity))
+                .allowsHitTesting(false)
+        )
+    }
+}
+
 struct GlassInactiveTintModifier: ViewModifier {
     let themeColor: NSColor
     let glassOpacity: Double

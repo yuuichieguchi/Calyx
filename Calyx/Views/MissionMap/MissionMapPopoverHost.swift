@@ -33,15 +33,10 @@ final class MissionMapPopoverHost {
     /// Whether the popover is currently in a view hierarchy.
     var isShown: Bool { hostingView?.superview != nil }
 
-    /// Shows (or moves/updates) the popover at `placement.rect`, given in
-    /// `mainHostingView`'s coordinates, as a subview of `container` (the
-    /// window's content view, `mainHostingView`'s superview) directly
-    /// above `mainHostingView`. `onClose` runs on the bubble's close
-    /// button.
     func show(
         _ placement: MissionMapPopoverPlacementInfo,
         in container: NSView,
-        above mainHostingView: NSView,
+        above mapHostingView: NSView,
         onClose: @escaping () -> Void
     ) {
         let content = MissionMapPopoverHostContent(
@@ -53,28 +48,23 @@ final class MissionMapPopoverHost {
             host = hostingView
         } else {
             host = PopoverHostingView(rootView: content)
-            // Sized by `frame` alone, to exactly the placed rect.
             host.sizingOptions = []
             hostingView = host
         }
         if host.superview !== container {
-            container.addSubview(host, positioned: .above, relativeTo: mainHostingView)
+            container.addSubview(host, positioned: .above, relativeTo: mapHostingView)
         } else {
-            restack(above: mainHostingView)
+            restack(above: mapHostingView)
         }
-        host.frame = container.convert(placement.rect, from: mainHostingView)
+        host.frame = container.convert(placement.rect, from: mapHostingView)
     }
 
-    /// Moves the shown popover directly above `mainHostingView` in their
-    /// shared superview, if it is not there already -- e.g. after the
-    /// window controller recreated the main hosting view, which adds the
-    /// new one on top.
-    func restack(above mainHostingView: NSView) {
+    func restack(above mapHostingView: NSView) {
         guard let host = hostingView, let container = host.superview else { return }
         let subviews = container.subviews
-        guard let mainIndex = subviews.firstIndex(of: mainHostingView),
-              subviews.firstIndex(of: host) != mainIndex + 1 else { return }
-        container.addSubview(host, positioned: .above, relativeTo: mainHostingView)
+        guard let mapIndex = subviews.firstIndex(of: mapHostingView),
+              subviews.firstIndex(of: host) != mapIndex + 1 else { return }
+        container.addSubview(host, positioned: .above, relativeTo: mapHostingView)
     }
 
     /// Removes the popover (deselect, map dismissed, window closing).

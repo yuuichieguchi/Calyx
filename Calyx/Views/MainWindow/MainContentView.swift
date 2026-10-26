@@ -1,8 +1,3 @@
-// MainContentView.swift
-// Calyx
-//
-// SwiftUI root view composing sidebar, tab bar, and terminal content.
-
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
@@ -18,11 +13,6 @@ struct MainContentView: View {
     var activeDiffSource: DiffSource?
     var activeDiffReviewStore: DiffReviewStore?
     var activeDiffRevealState: DiffRevealState?
-    /// Chrome-style in-app recovery bar (RecoveryBarModel.swift), shown
-    /// above the tab bar/pane content as the first child of `body`'s own
-    /// top-level `VStack`. `nil` (no existing caller besides
-    /// CalyxWindowController) simply shows no bar, same as
-    /// `hasPreservedSessionSnapshot == false`.
     var recoveryBarModel: RecoveryBarModel?
 
     @Binding var sidebarMode: SidebarMode
@@ -79,32 +69,7 @@ struct MainContentView: View {
     var onComposeOverlaySend: ((String) -> Bool)?
     var onDismissComposeOverlay: (() -> Void)?
     var onComposeOverlayEscapePressed: (() -> Void)?
-    let missionMapGitPoller: MissionMapGitPoller
-    let missionMapSelection: MissionMapSelection
-    /// This window's panes for Mission Map, in window order.
-    let missionMapPanes: () -> [CockpitPaneInfo]
-    /// This window's persisted Mission Map card offsets. A closure read in
-    /// `body`, so SwiftUI observes the tabs' offsets and re-renders the
-    /// map when a committed drag lands on a tab.
-    let missionMapCardOffsets: () -> [UUID: CGSize]
-    /// UNIT TEST ONLY: see `MissionMapView.fixtureOverride`. `nil` in the app.
-    let missionMapFixtureOverride: MissionMapFixture?
-    var onMissionMapFocusSurface: ((UUID) -> Void)?
-    var onMissionMapSelectCard: ((UUID) -> Void)?
-    /// A click on the map's tap-catcher (space the map leaves unhandled):
-    /// clears the selection; never closes the map.
-    var onMissionMapBackgroundClick: (() -> Void)?
-    var onMissionMapEscape: (() -> Void)?
-    var onMissionMapSelectableIDsChange: ((MissionMapSelectableIDs) -> Void)?
-    var onMissionMapAllow: ((UUID) -> Void)?
-    var onMissionMapOpenApproval: ((UUID) -> Void)?
-    /// Merge / Discard of a Mission Map card's worktree task, given its
-    /// worktree root.
-    var onMissionMapMergeWorktreeTask: ((String) -> Void)?
-    var onMissionMapDiscardWorktreeTask: ((String) -> Void)?
-    var onMissionMapKeyCatcherReady: ((NSView) -> Void)?
-    var onMissionMapPopoverPlacementChange: ((MissionMapPopoverPlacementInfo?) -> Void)?
-    var onMissionMapCardOffsetChange: ((UUID, CGSize) -> Void)?
+    var onRecoveryBarHeightChange: ((CGFloat) -> Void)?
     var totalReviewCommentCount: Int = 0
     var reviewFileCount: Int = 0
 
@@ -123,43 +88,20 @@ struct MainContentView: View {
         )
     }
 
-    // `mainContent` is applied here exactly once, unconditionally, as the
-    // base of `.safeAreaInset` -- NOT branched inside an `if`/`else` (the
-    // previous `VStack(spacing: 0) { conditional bar; mainContent }`
-    // shape). Two reasons:
-    //
-    // 1. Root-shape invariant: `mainContent`'s own `GlassEffectContainer`
-    //    chain must stay the SwiftUI root, because the single root glass
-    //    sheet (`mainContent`'s own `.background` with
-    //    `.ignoresSafeArea()`, further down in this file) only covers the
-    //    titlebar and the RecoveryBar's own safe-area-inset strip when
-    //    nothing ordinary sits above it in the tree. An `if`/`else`
-    //    `VStack(spacing: 0) { conditional bar; mainContent }` shape puts
-    //    an unstyled, non-safe-area-ignoring `VStack` at the root instead,
-    //    which would clip that coverage and break the transparent/glass
-    //    titlebar even with the bar hidden. `mainContent.safeAreaInset(...)`
-    //    keeps `mainContent` itself as the root chain when the inset
-    //    content is empty, preserving the sheet's coverage exactly.
-    // 2. `mainContent` hosts `SplitContainerView` (real ghostty terminal
-    //    `NSView`s via `TerminalContainerView`'s `NSViewRepresentable`). An
-    //    `if { VStack { bar; mainContent } } else { mainContent }` shape
-    //    puts `mainContent` at two different static positions in the view
-    //    tree -- SwiftUI's `_ConditionalContent` tears down and rebuilds
-    //    whichever branch was active every time the branch flips, which
-    //    would destroy and recreate the live terminal surfaces every time
-    //    Restore/Dismiss hides the bar. `.safeAreaInset` applies to
-    //    `mainContent` unconditionally; only the inset's own (small,
-    //    disposable) content is conditional, so `mainContent` never moves
-    //    across a branch boundary and its terminal state survives.
-    private func contentCard(tabBarVisible: Bool) -> ContentCardModifier {
+    private var isRecoveryBarVisible: Bool {
+        recoveryBarModel?.showRecoveryBar ?? false
+    }
+
+    private var cardTopFollowsHeaderPills: Bool { !isRecoveryBarVisible }
+
+    private var contentCard: ContentCardModifier {
         ContentCardModifier(
             insets: PaneLayoutGeometry.contentCardInsets(
-                sidebarVisible: windowSession.showSidebar,
-                tabBarVisible: tabBarVisible,
+                cardTopFollowsHeaderPills: cardTopFollowsHeaderPills,
                 style: paneLayoutStyle
             ),
             cornerRadius: paneLayoutStyle.cornerRadius,
-            palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground)
+            palette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground)
         )
     }
 
@@ -168,19 +110,17 @@ struct MainContentView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let recoveryBarModel, recoveryBarModel.showRecoveryBar {
                     RecoveryBarView(model: recoveryBarModel)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            onRecoveryBarHeightChange?(height)
+                        }
                 }
             }
     }
 
     private var mainContent: some View {
         let activeGroup = windowSession.activeGroup
-        let activeTabs = activeGroup?.tabs ?? []
         let activeTabID = activeGroup?.activeTabID
 
-        // The `HStack` stays unconditional inside the `ZStack` (never in
-        // an `if`), for the same reason `body` applies `mainContent`
-        // unconditionally: it hosts the live terminal surfaces. Only the
-        // Mission Map overlay above it is conditional.
         return GlassEffectContainer {
             ZStack {
                 HStack(spacing: 0) {
@@ -207,7 +147,8 @@ struct MainContentView: View {
                             onCloseGroupsBelow: onCloseGroupsBelow,
                             onGroupColorChanged: onGroupColorChanged,
                             paneLayoutStyle: paneLayoutStyle,
-                            paneCardPalette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
+                            paneCardPalette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground),
+                            cardTopFollowsHeaderPills: cardTopFollowsHeaderPills,
                             onWorkingFileSelected: onWorkingFileSelected,
                             onCommitFileSelected: onCommitFileSelected,
                             onWorkingFileOpenPinned: onWorkingFileOpenPinned,
@@ -241,26 +182,6 @@ struct MainContentView: View {
 
                     ZStack {
                         VStack(spacing: 0) {
-                            if !activeTabs.isEmpty {
-                                TabBarContentView(
-                                    tabs: activeTabs,
-                                    activeTabID: activeTabID,
-                                    onTabSelected: onTabSelected,
-                                    onNewTab: onNewTab,
-                                    onCloseTab: onCloseTab,
-                            onKeepTabOpen: onKeepTabOpen,
-                                    onCloseOtherTabs: onCloseOtherTabs,
-                                    onCloseTabsToTheRight: onCloseTabsToTheRight,
-                                    onShowAllTabs: onShowAllTabs,
-                                    onMoveTab: activeGroup != nil
-                                        ? { from, to in onMoveTab?(activeGroup!.id, from, to) }
-                                        : nil,
-                                    onTabRenamed: onTabRenamed,
-                                    activeGroupID: activeGroup?.id,
-                                    paneLayoutStyle: paneLayoutStyle
-                                )
-                            }
-
                             if let diffSource = activeDiffSource, let diffState = activeDiffState {
                                 VStack(spacing: 0) {
                                     DiffToolbarView(
@@ -302,12 +223,12 @@ struct MainContentView: View {
                                         }
                                     }
                                 }
-                                .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
+                                .modifier(contentCard)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier(AccessibilityID.Diff.container)
                             } else if let browserController = activeBrowserController {
                                 BrowserContainerView(controller: browserController)
-                                    .modifier(contentCard(tabBarVisible: !activeTabs.isEmpty))
+                                    .modifier(contentCard)
                             } else {
                                 VStack(spacing: 0) {
                                     TerminalContainerView(
@@ -315,11 +236,10 @@ struct MainContentView: View {
                                         reduceTransparency: reduceTransparency,
                                         glassOpacity: glassOpacity,
                                         contentInsets: PaneLayoutGeometry.outerInsets(
-                                            sidebarVisible: windowSession.showSidebar,
-                                            tabBarVisible: !activeTabs.isEmpty,
+                                            cardTopFollowsHeaderPills: cardTopFollowsHeaderPills,
                                             style: paneLayoutStyle
                                         ),
-                                        palette: PaneCardPalette.make(terminalForeground: ghosttyProvider.ghosttyForeground),
+                                        palette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground),
                                         paneLayoutStyle: paneLayoutStyle
                                     )
                                     .onDrop(of: [.fileURL], delegate: TerminalDropDelegate(splitContainerView: splitContainerView))
@@ -376,18 +296,6 @@ struct MainContentView: View {
                         }
                     }
                 }
-
-                // The fade is scoped to this inner container so it only
-                // animates the map's insertion/removal, not layout changes
-                // in the `HStack` (compose overlay, command palette,
-                // terminal) that land in the same update.
-                ZStack {
-                    if windowSession.showMissionMap {
-                        missionMapOverlay
-                            .transition(.opacity)
-                    }
-                }
-                .animation(.easeOut(duration: 0.15), value: windowSession.showMissionMap)
             }
         }
         .background {
@@ -397,45 +305,14 @@ struct MainContentView: View {
                 } else {
                     Color.clear
                         .modifier(GlassInactiveTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
-                        .glassEffect(.clear.tint(Color(nsColor: GlassTheme.chromeTint(for: themeColor, glassOpacity: glassOpacity))), in: .rect)
+                        .glassEffect(GlassTheme.sheetGlass, in: .rect)
+                        .modifier(GlassThemeTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
                 }
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
         }
         .modifier(GlassAtmosphereBackground(themeColor: themeColor, glassOpacity: glassOpacity, reduceTransparency: reduceTransparency, specularStroke: true))
-    }
-}
-
-extension MainContentView {
-    /// Mission Map over the whole content area (sidebar included). The
-    /// near-transparent layer underneath catches clicks the map itself
-    /// leaves unhandled, so they do not reach the content below, and
-    /// clears the selection with them (like a click on empty map space).
-    fileprivate var missionMapOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.01)
-                .onTapGesture { onMissionMapBackgroundClick?() }
-
-            MissionMapView(
-                panes: missionMapPanes,
-                gitPoller: missionMapGitPoller,
-                selection: missionMapSelection,
-                cardOffsets: missionMapCardOffsets(),
-                onCardOffsetChange: { surfaceID, offset in onMissionMapCardOffsetChange?(surfaceID, offset) },
-                onFocusSurface: onMissionMapFocusSurface,
-                onSelectCard: onMissionMapSelectCard,
-                onEscape: onMissionMapEscape,
-                onSelectableIDsChange: onMissionMapSelectableIDsChange,
-                onAllow: onMissionMapAllow,
-                onOpenApproval: onMissionMapOpenApproval,
-                onMergeWorktreeTask: onMissionMapMergeWorktreeTask,
-                onDiscardWorktreeTask: onMissionMapDiscardWorktreeTask,
-                onKeyCatcherReady: onMissionMapKeyCatcherReady,
-                onPopoverPlacementChange: onMissionMapPopoverPlacementChange,
-                fixtureOverride: missionMapFixtureOverride
-            )
-        }
     }
 }
 

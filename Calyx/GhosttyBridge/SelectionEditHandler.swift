@@ -17,6 +17,7 @@ protocol SelectionReading {
     func readSelection() -> (text: String, tlPxX: Double, tlPxY: Double)?
     func cellDimensions() -> (cellW: Double, cellH: Double, cols: Int)?
     func cursorPixelPosition() -> (x: Double, y: Double)?
+    func contentScale() -> Double?
 }
 
 /// Writes text to the system clipboard.
@@ -102,6 +103,10 @@ final class GhosttySurfaceSelectionReader: SelectionReading {
         )
 
         return readAndDecodeText({ GhosttyFFI.surfaceReadText(surface, selection: selection, text: &$0) })?.text
+    }
+
+    func contentScale() -> Double? {
+        (GhosttyAppController.surfaceView(from: surface)?.window?.backingScaleFactor).map(Double.init)
     }
 
     func cursorPixelPosition() -> (x: Double, y: Double)? {
@@ -249,19 +254,16 @@ final class GhosttyKeyDispatcher: KeyDispatching {
     }
 }
 
-// MARK: - Core Logic
+struct SelectionEditPlan: Equatable {
+    let startColumn: Int
+    let cursorColumn: Int
+    let leftArrows: Int
+    let rightArrows: Int
+    let backspaces: Int
+}
 
-/// Handles selection-based edit operations (cut/delete).
 enum SelectionEditHandler {
 
-    /// Attempts to delete the selected text by sending arrow keys + backspaces.
-    ///
-    /// - Parameters:
-    ///   - reader: Provides selection text and surface geometry.
-    ///   - clipboard: If non-nil and `copyToClipboard` is true, copies selection text.
-    ///   - dispatcher: Sends arrow key and backspace events.
-    ///   - copyToClipboard: Whether to copy the selection to the clipboard before deleting.
-    /// - Returns: `true` if the operation was handled, `false` if it should fall through.
     @MainActor
     static func handleSelectionEdit(
         reader: SelectionReading,
@@ -269,57 +271,55 @@ enum SelectionEditHandler {
         dispatcher: KeyDispatching,
         copyToClipboard: Bool
     ) -> Bool {
-        // 1. Guard: has selection
-        guard reader.hasSelection() else { return false }
+        guard reader.hasSelection(),
+              let selection = reader.readSelection(),
+              let dims = reader.cellDimensions(),
+              let cursorPos = reader.cursorPixelPosition(),
+              let scale = reader.contentScale(),
+              let plan = planEdit(
+                  selectionText: selection.text,
+                  selectionTopLeftPoints: (x: selection.tlPxX, y: selection.tlPxY),
+                  cursorPoints: cursorPos,
+                  cellWidthPx: dims.cellW,
+                  cellHeightPx: dims.cellH,
+                  columns: dims.cols,
+                  contentScale: scale
+              ) else { return false }
 
-        // 2. Guard: read selection text
-        guard let selection = reader.readSelection() else { return false }
-        let text = selection.text
-
-        // 3. Guard: non-empty, single line only
-        guard !text.isEmpty, !text.contains("\n") else { return false }
-
-        // 4. Get cell dimensions and cursor position
-        guard let dims = reader.cellDimensions() else { return false }
-        guard let cursorPos = reader.cursorPixelPosition() else { return false }
-
-        // 5-7. Calculate grid positions
-        let cursorCol = Int(cursorPos.x / dims.cellW)
-        let selStartCol = Int(selection.tlPxX / dims.cellW)
-
-        // 8. Guard: same row — use pixel proximity (not grid row) to handle
-        //    subpixel offsets between IME point and selection coordinates.
-        guard abs(cursorPos.y - selection.tlPxY) < dims.cellH else { return false }
-
-        // 9. Calculate display width (accounts for wide CJK characters)
-        let displayWidth = unicodeDisplayWidth(text)
-
-        // 10. Selection end column
-        let selEndCol = selStartCol + displayWidth
-
-        // 11. Cell delta: how many arrow keys to move cursor to selection end
-        let cellDelta = selEndCol - cursorCol
-
-        // 12. Guard: reasonable delta
-        guard abs(cellDelta) < dims.cols else { return false }
-
-        // 13. All guards passed — copy to clipboard if requested
         if copyToClipboard {
-            clipboard?.copyToClipboard(text)
+            clipboard?.copyToClipboard(selection.text)
         }
-
-        // 14. Send arrow keys to position cursor at end of selection
-        if cellDelta > 0 {
-            for _ in 0..<cellDelta { dispatcher.sendArrowRight() }
-        } else if cellDelta < 0 {
-            for _ in 0..<abs(cellDelta) { dispatcher.sendArrowLeft() }
-        }
-
-        // 15. Send backspaces (one per grapheme cluster)
-        let graphemeCount = text.count  // Swift .count is grapheme cluster count
-        for _ in 0..<graphemeCount { dispatcher.sendBackspace() }
-
+        for _ in 0..<plan.rightArrows { dispatcher.sendArrowRight() }
+        for _ in 0..<plan.leftArrows { dispatcher.sendArrowLeft() }
+        for _ in 0..<plan.backspaces { dispatcher.sendBackspace() }
         return true
+    }
+
+    nonisolated static func planEdit(
+        selectionText: String,
+        selectionTopLeftPoints: (x: Double, y: Double),
+        cursorPoints: (x: Double, y: Double),
+        cellWidthPx: Double,
+        cellHeightPx: Double,
+        columns: Int,
+        contentScale: Double
+    ) -> SelectionEditPlan? {
+        guard !selectionText.isEmpty, !selectionText.contains("\n"), contentScale > 0 else { return nil }
+        let cellWidthPoints = cellWidthPx / contentScale
+        let cellHeightPoints = cellHeightPx / contentScale
+        guard cellWidthPoints > 0, cellHeightPoints > 0 else { return nil }
+        guard abs(cursorPoints.y - selectionTopLeftPoints.y) < cellHeightPoints else { return nil }
+        let startColumn = Int(selectionTopLeftPoints.x / cellWidthPoints)
+        let cursorColumn = Int(cursorPoints.x / cellWidthPoints)
+        let delta = startColumn + unicodeDisplayWidth(selectionText) - cursorColumn
+        guard abs(delta) < columns else { return nil }
+        return SelectionEditPlan(
+            startColumn: startColumn,
+            cursorColumn: cursorColumn,
+            leftArrows: max(0, -delta),
+            rightArrows: max(0, delta),
+            backspaces: selectionText.count
+        )
     }
 }
 

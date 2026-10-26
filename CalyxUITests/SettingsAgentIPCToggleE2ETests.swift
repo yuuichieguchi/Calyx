@@ -159,6 +159,16 @@ final class SettingsAgentIPCToggleE2ETests: CalyxUITestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path), "\(path) was still present after \(timeout)s")
     }
 
+    private func waitForClaudeConfig(containingCalyxIPC expected: Bool, timeout: TimeInterval = 20) -> String? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var content = try? String(contentsOfFile: scopedClaudeConfigPath, encoding: .utf8)
+        while (content?.contains("calyx-ipc") ?? false) != expected, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            content = try? String(contentsOfFile: scopedClaudeConfigPath, encoding: .utf8)
+        }
+        return content
+    }
+
     private func readEndpoint() throws -> (port: Int, token: String) {
         let data = try XCTUnwrap(FileManager.default.contents(atPath: scopedEndpointPath))
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -227,7 +237,7 @@ final class SettingsAgentIPCToggleE2ETests: CalyxUITestCase {
 
         waitForFileToExist(atPath: scopedEndpointPath)
 
-        let enabledConfigContent = try? String(contentsOfFile: scopedClaudeConfigPath, encoding: .utf8)
+        let enabledConfigContent = waitForClaudeConfig(containingCalyxIPC: true)
         XCTAssertTrue(enabledConfigContent?.contains("calyx-ipc") == true,
                      "enabling must write a calyx-ipc entry into the scoped root's .claude.json -- got: " +
                      "\(enabledConfigContent ?? "(file absent)")")
@@ -237,7 +247,7 @@ final class SettingsAgentIPCToggleE2ETests: CalyxUITestCase {
 
         waitForFileToBeAbsent(atPath: scopedEndpointPath)
 
-        let disabledConfigContent = try? String(contentsOfFile: scopedClaudeConfigPath, encoding: .utf8)
+        let disabledConfigContent = waitForClaudeConfig(containingCalyxIPC: false)
         XCTAssertFalse(disabledConfigContent?.contains("calyx-ipc") ?? false,
                        "disabling must remove the calyx-ipc entry from the scoped root's .claude.json -- got: " +
                        "\(disabledConfigContent ?? "(file absent)")")

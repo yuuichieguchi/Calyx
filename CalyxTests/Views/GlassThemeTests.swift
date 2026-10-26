@@ -263,3 +263,201 @@ struct GlassThemeInactiveWindowChromeTests {
         #expect(GlassTheme.isInactiveWindowChrome(.inactive) == true)
     }
 }
+
+extension GlassThemeTests {
+
+    private func borderHSBA(of color: NSColor) -> (h: CGFloat, s: CGFloat, b: CGFloat, a: CGFloat) {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return (h, s, b, a)
+    }
+
+    private func contrastRatio(_ first: NSColor, _ second: NSColor) -> CGFloat {
+        let l1 = ColorLuminance.relativeLuminance(first)
+        let l2 = ColorLuminance.relativeLuminance(second)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    private func hueDistance(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
+        let d = abs(a - b).truncatingRemainder(dividingBy: 1)
+        return min(d, 1 - d)
+    }
+
+    private func color(hue: CGFloat, saturation: CGFloat, brightness: CGFloat) -> NSColor {
+        NSColor(hue: hue, saturation: min(max(saturation, 0), 1), brightness: min(max(brightness, 0), 1), alpha: 1)
+    }
+
+    private func distance(_ s1: CGFloat, _ b1: CGFloat, _ s2: CGFloat, _ b2: CGFloat) -> CGFloat {
+        ((s1 - s2) * (s1 - s2) + (b1 - b2) * (b1 - b2)).squareRoot()
+    }
+
+    @Test("cardBorder on every fixed preset is opaque, keeps hue, does not gain saturation or lose brightness, and reaches the minimum contrast", arguments: ThemeColorPreset.allCases.filter { $0 != .custom })
+    func cardBorder_presets(preset: ThemeColorPreset) {
+        let theme = preset.color
+        let border = GlassTheme.cardBorder(for: theme)
+        let t = borderHSBA(of: theme)
+        let o = borderHSBA(of: border)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(abs(o.a - 1) < 0.01)
+        if t.s >= 0.05 {
+            #expect(hueDistance(o.h, t.h) < 0.01)
+        }
+        #expect(o.s <= t.s + 0.02)
+        #expect(o.b >= t.b - 0.02)
+    }
+
+    @Test("cardBorder on every fixed preset is the nearest point in saturation-brightness space reaching the minimum contrast", arguments: ThemeColorPreset.allCases.filter { $0 != .custom })
+    func cardBorder_isNearestFeasiblePoint(preset: ThemeColorPreset) {
+        let theme = preset.color
+        let t = borderHSBA(of: theme)
+        let o = borderHSBA(of: GlassTheme.cardBorder(for: theme))
+        let isNeutral = t.s < 0.05
+        let hue = isNeutral ? 0 : t.h
+        let d = distance(o.s, o.b, t.s, t.b)
+        let step: CGFloat = 0.04
+        if d > step {
+            let closerS = isNeutral ? 0 : o.s + step * (t.s - o.s) / d
+            let closerB = o.b + step * (t.b - o.b) / d
+            let closer = color(hue: hue, saturation: closerS, brightness: closerB)
+            #expect(ColorLuminance.contrastRatio(closer, theme) < GlassTheme.cardBorderMinimumContrast)
+        }
+        let diagonal = step / CGFloat(2).squareRoot()
+        let offsets: [(CGFloat, CGFloat)] = [
+            (step, 0), (-step, 0), (0, step), (0, -step),
+            (diagonal, diagonal), (diagonal, -diagonal), (-diagonal, diagonal), (-diagonal, -diagonal),
+        ]
+        for (ds, db) in offsets {
+            let probeS = isNeutral ? 0 : min(max(o.s + ds, 0), 1)
+            let probeB = min(max(o.b + db, 0), 1)
+            let probe = color(hue: hue, saturation: probeS, brightness: probeB)
+            if ColorLuminance.contrastRatio(probe, theme) >= GlassTheme.cardBorderMinimumContrast {
+                #expect(distance(probeS, probeB, t.s, t.b) >= d - 0.005)
+            }
+        }
+    }
+
+    @Test("cardBorder on black is a lighter neutral gray with the minimum contrast")
+    func cardBorder_black() {
+        let theme = NSColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let border = GlassTheme.cardBorder(for: theme)
+        let o = borderHSBA(of: border)
+        #expect(o.s < 0.01)
+        #expect(abs(o.a - 1) < 0.01)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(o.b > 0)
+    }
+
+    @Test("cardBorder on white moves darker with the minimum contrast")
+    func cardBorder_white() {
+        let theme = NSColor(red: 1, green: 1, blue: 1, alpha: 1)
+        let border = GlassTheme.cardBorder(for: theme)
+        let o = borderHSBA(of: border)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(abs(o.a - 1) < 0.01)
+        #expect(o.b < 1)
+    }
+
+    @Test("cardBorder on mid gray reaches the minimum contrast")
+    func cardBorder_midGray() {
+        let theme = NSColor(white: 0.5, alpha: 1)
+        let border = GlassTheme.cardBorder(for: theme)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(abs(borderHSBA(of: border).a - 1) < 0.01)
+    }
+
+    @Test("cardBorder on a bright saturated color keeps hue and reaches the minimum contrast")
+    func cardBorder_brightSaturated() {
+        let theme = NSColor(hue: 0.15, saturation: 0.9, brightness: 0.95, alpha: 1)
+        let border = GlassTheme.cardBorder(for: theme)
+        let o = borderHSBA(of: border)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(abs(o.a - 1) < 0.01)
+        #expect(hueDistance(o.h, 0.15) < 0.01)
+    }
+
+    @Test("cardBorder on the blue preset keeps the blue hue with nonzero saturation and the minimum contrast")
+    func cardBorder_blueKeepsHue() {
+        let theme = ThemeColorPreset.blue.color
+        let border = GlassTheme.cardBorder(for: theme)
+        let o = borderHSBA(of: border)
+        #expect(hueDistance(o.h, 0.667) < 0.01)
+        #expect(ColorLuminance.contrastRatio(border, theme) >= GlassTheme.cardBorderMinimumContrast)
+        #expect(o.s > 0)
+    }
+
+    @Test("cardBorder is deterministic")
+    func cardBorder_deterministic() {
+        let theme = ThemeColorPreset.purple.color
+        let first = borderHSBA(of: GlassTheme.cardBorder(for: theme))
+        let second = borderHSBA(of: GlassTheme.cardBorder(for: theme))
+        #expect(first.h == second.h)
+        #expect(first.s == second.s)
+        #expect(first.b == second.b)
+        #expect(first.a == second.a)
+    }
+
+    @Test("cardBorder minimum contrast is 2.0")
+    func cardBorder_minimumContrastIsTwo() {
+        #expect(GlassTheme.cardBorderMinimumContrast == 2.0)
+    }
+
+    @Test("cardBorder on the original preset matches the previous hairline strength")
+    func cardBorder_matchesPreviousHairlineStrength() {
+        let theme = ThemeColorPreset.original.color
+        let ratio = ColorLuminance.contrastRatio(GlassTheme.cardBorder(for: theme), theme)
+        #expect(abs(ratio - GlassTheme.cardBorderMinimumContrast) <= 0.05)
+    }
+
+    @Test("contrastColor at the card border threshold matches cardBorder", arguments: ThemeColorPreset.allCases.filter { $0 != .custom })
+    func contrastColor_matchesCardBorderAtBorderThreshold(preset: ThemeColorPreset) {
+        let theme = preset.color
+        let generic = GlassTheme.contrastColor(for: theme, minimumContrast: GlassTheme.cardBorderMinimumContrast).usingColorSpace(.sRGB)!
+        let border = GlassTheme.cardBorder(for: theme).usingColorSpace(.sRGB)!
+        #expect(abs(generic.redComponent - border.redComponent) <= 0.001)
+        #expect(abs(generic.greenComponent - border.greenComponent) <= 0.001)
+        #expect(abs(generic.blueComponent - border.blueComponent) <= 0.001)
+        #expect(abs(generic.alphaComponent - border.alphaComponent) <= 0.001)
+    }
+}
+
+@Suite("GlassTheme Sheet Tint")
+struct GlassThemeSheetTintTests {
+
+    private static let themeColors: [NSColor] = [
+        ThemeColorPreset.black.color,
+        ThemeColorPreset.gray.color,
+        ThemeColorPreset.blue.color,
+        ThemeColorPreset.purple.color,
+        ThemeColorPreset.original.color,
+        NSColor.white,
+    ]
+
+    @Test("sheetTintColor matches inactiveOverlayColor component-wise", arguments: themeColors)
+    func sheetTintColorMatchesInactiveOverlayColor(themeColor: NSColor) {
+        let sheet = GlassTheme.sheetTintColor(for: themeColor).usingColorSpace(.sRGB)!
+        let overlay = GlassTheme.inactiveOverlayColor(for: themeColor).usingColorSpace(.sRGB)!
+        #expect(abs(sheet.redComponent - overlay.redComponent) <= 0.001)
+        #expect(abs(sheet.greenComponent - overlay.greenComponent) <= 0.001)
+        #expect(abs(sheet.blueComponent - overlay.blueComponent) <= 0.001)
+        #expect(abs(sheet.alphaComponent - 1.0) <= 0.001)
+    }
+
+    @Test("sheetTintColor is neutral for black, gray and white themes", arguments: [
+        ThemeColorPreset.black.color, ThemeColorPreset.gray.color, NSColor.white,
+    ])
+    func sheetTintColorNeutral(themeColor: NSColor) {
+        let sheet = GlassTheme.sheetTintColor(for: themeColor).usingColorSpace(.sRGB)!
+        #expect(sheet.saturationComponent <= 0.001)
+    }
+
+    @Test("sheetTintOpacity equals chromeTintOpacity", arguments: [0.0, 0.5, 0.7, 1.0])
+    func sheetTintOpacityMatchesChromeTintOpacity(glassOpacity: Double) {
+        #expect(GlassTheme.sheetTintOpacity(for: glassOpacity) == GlassTheme.chromeTintOpacity(for: glassOpacity))
+    }
+
+    @Test("sheetGlass is the untinted clear glass")
+    func sheetGlassIsClear() {
+        #expect(GlassTheme.sheetGlass == Glass.clear)
+    }
+}

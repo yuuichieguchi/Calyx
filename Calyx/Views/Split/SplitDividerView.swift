@@ -200,7 +200,8 @@ struct SplitDividerGlassStrip: View {
         )
         return Color.clear
             .modifier(GlassInactiveTintModifier(themeColor: themeColor, glassOpacity: glassOpacity))
-            .glassEffect(.clear.tint(Color(nsColor: tint)), in: .rect)
+            .glassEffect(GlassTheme.sheetGlass, in: .rect)
+            .overlay(Color(nsColor: tint).allowsHitTesting(false))
             .opacity(0.5)
             .allowsHitTesting(false)
     }

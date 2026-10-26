@@ -204,7 +204,7 @@ final class PaneCardViewTests: XCTestCase {
 
     func test_palette_isAppliedToBorderAndTitle() throws {
         let fixture = makeFixture(style: .cards)
-        let palette = PaneCardPalette.make(terminalForeground: .systemRed)
+        let palette = PaneCardPalette.make(themeColor: .systemBlue, terminalForeground: .systemRed)
         fixture.card.palette = palette
         fixture.card.layoutSubtreeIfNeeded()
         XCTAssertEqual(fixture.card.palette, palette)

@@ -90,6 +90,12 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// active; MCP App docks park and reattach as leaves leave and return.
     var splitContainer: SplitContainerView? { splitContainerView }
     private var hostingView: NSHostingView<MainContentView>?
+    private(set) var headerHostingView: NSView?
+    private var titlebarHeaderHostingView: TitlebarHeaderHostingView?
+    private(set) var missionMapHostingView: NSView?
+    private var missionMapOverlayHost: NSHostingView<MissionMapOverlayView>?
+    private var recoveryBarHeight: CGFloat = 0
+    let windowChromeState = WindowChromeState()
     private var wasOccluded = false
     /// Not `private`: `SessionCommandPaletteTests` reads
     /// `allCommands` directly (via `@testable import Calyx`) to assert
@@ -749,6 +755,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         window.center()
         registerNotificationObservers()
         startScreenPollTask()
+        window.layoutIfNeeded()
+        updateTrafficLightsTrailingX()
     }
 
     @available(*, unavailable)
@@ -1107,12 +1115,69 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         }
         self.splitContainerView = container
 
-        let mainContent = buildMainContentView()
-        let hosting = NSHostingView(rootView: mainContent)
-        hosting.frame = contentView.bounds
-        hosting.autoresizingMask = [.width, .height]
+        let hosting = makeHostingView(in: contentView)
         contentView.addSubview(hosting)
         self.hostingView = hosting
+        installTitlebarHeader(in: window)
+    }
+
+    private func installTitlebarHeader(in window: NSWindow) {
+        let trafficLights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        guard let titlebarView = trafficLights.first?.superview else { return }
+        let header = TitlebarHeaderHostingView(rootView: buildTitlebarHeaderContentView())
+        header.sizingOptions = []
+        header.translatesAutoresizingMaskIntoConstraints = false
+        let lowestTrafficLight = titlebarView.subviews.first { subview in trafficLights.contains { $0 === subview } }
+        titlebarView.addSubview(header, positioned: .below, relativeTo: lowestTrafficLight)
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: titlebarView.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: titlebarView.trailingAnchor),
+            header.topAnchor.constraint(equalTo: titlebarView.topAnchor),
+            header.bottomAnchor.constraint(equalTo: titlebarView.bottomAnchor),
+        ])
+        titlebarHeaderHostingView = header
+        headerHostingView = header
+    }
+
+    private func buildTitlebarHeaderContentView() -> TitlebarHeaderContentView {
+        TitlebarHeaderContentView(
+            windowSession: windowSession,
+            windowChromeState: windowChromeState,
+            paneLayoutStyle: PaneAppearanceSettings.layoutStyle,
+            sidebarMode: Binding(
+                get: { [weak self] in self?.windowSession.sidebarMode ?? .tabs },
+                set: { [weak self] in self?.setSidebarMode($0) }
+            ),
+            onTabSelected: { [weak self] tabID in self?.switchToTab(id: tabID) },
+            onNewTab: { [weak self] in self?.createNewTab() },
+            onCloseTab: { [weak self] tabID in self?.closeTab(id: tabID) },
+            onKeepTabOpen: { [weak self] tabID in self?.keepTabOpen(id: tabID) },
+            onCloseOtherTabs: { [weak self] tabID in
+                self?.closeTabs(relativeTo: tabID, mode: GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER)
+            },
+            onCloseTabsToTheRight: { [weak self] tabID in
+                self?.closeTabs(relativeTo: tabID, mode: GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT)
+            },
+            onShowAllTabs: { [weak self] in self?.showMissionMap() },
+            onMoveTab: { [weak self] groupID, fromIndex, toIndex in
+                self?.moveTab(inGroup: groupID, fromIndex: fromIndex, toIndex: toIndex)
+            },
+            onTabRenamed: { [weak self] in self?.requestSave() }
+        )
+    }
+
+    private func moveTab(inGroup groupID: UUID, fromIndex: Int, toIndex: Int) {
+        guard let group = windowSession.groups.first(where: { $0.id == groupID }) else { return }
+        group.moveTab(fromIndex: fromIndex, toIndex: toIndex)
+        refreshHostingView()
+        requestSave()
+    }
+
+    private func makeHostingView(in contentView: NSView) -> NSHostingView<MainContentView> {
+        let hosting = NSHostingView(rootView: buildMainContentView())
+        hosting.frame = contentView.bounds
+        hosting.autoresizingMask = [.width, .height]
+        return hosting
     }
 
     /// `host` (remote sessions): threaded straight into
@@ -1608,12 +1673,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             onCloseGroupsBelow: { [weak self] groupID in self?.closeGroups(relativeTo: groupID, mode: .below) },
             onGroupColorChanged: { [weak self] in self?.requestSave() },
             onMoveTab: { [weak self] groupID, fromIndex, toIndex in
-                guard let self,
-                      let group = self.windowSession.groups.first(where: { $0.id == groupID })
-                else { return }
-                group.moveTab(fromIndex: fromIndex, toIndex: toIndex)
-                self.refreshHostingView()
-                self.requestSave()
+                self?.moveTab(inGroup: groupID, fromIndex: fromIndex, toIndex: toIndex)
             },
             onMoveTabToGroup: { [weak self] tabID, groupID, index in
                 self?.moveTab(id: tabID, toGroup: groupID, at: index)
@@ -1647,27 +1707,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             onComposeOverlaySend: { [weak self] text in self?.sendComposeText(text) ?? false },
             onDismissComposeOverlay: { [weak self] in self?.dismissComposeOverlay() },
             onComposeOverlayEscapePressed: { [weak self] in self?.forwardEscapeToTerminal() },
-            missionMapGitPoller: missionMapGitPoller,
-            missionMapSelection: missionMapSelection,
-            missionMapPanes: { [weak self] in self?.missionMapPanes() ?? [] },
-            missionMapCardOffsets: { [weak self] in self?.missionMapCardOffsets() ?? [:] },
-            missionMapFixtureOverride: missionMapFixtureOverride,
-            onMissionMapFocusSurface: { [weak self] surfaceID in self?.missionMapCardDoubleClicked(surfaceID: surfaceID) },
-            onMissionMapSelectCard: { [weak self] surfaceID in self?.missionMapCardClicked(surfaceID: surfaceID) },
-            onMissionMapBackgroundClick: { [weak self] in self?.missionMapBackgroundClicked() },
-            onMissionMapEscape: { [weak self] in self?.missionMapEscapePressed() },
-            onMissionMapSelectableIDsChange: { [weak self] ids in self?.missionMapSelectableIDsChanged(ids) },
-            onMissionMapAllow: { [weak self] requestID in self?.allowApprovalFromMissionMap(requestID) },
-            onMissionMapOpenApproval: { [weak self] requestID in self?.openApprovalFromMissionMap(requestID) },
-            onMissionMapMergeWorktreeTask: { [weak self] root in self?.mergeWorktreeTask(worktreeRoot: root) },
-            onMissionMapDiscardWorktreeTask: { [weak self] root in self?.discardWorktreeTask(worktreeRoot: root) },
-            onMissionMapKeyCatcherReady: { [weak self] view in self?.missionMapKeyCatcherReady(view) },
-            onMissionMapPopoverPlacementChange: { [weak self] placement in
-                self?.missionMapPopoverPlacementChanged(placement)
-            },
-            onMissionMapCardOffsetChange: { [weak self] surfaceID, offset in
-                self?.missionMapCardOffsetChanged(surfaceID: surfaceID, offset: offset)
-            },
+            onRecoveryBarHeightChange: { [weak self] height in self?.recoveryBarHeightChanged(height) },
             totalReviewCommentCount: totalReviewCommentCount,
             reviewFileCount: reviewFileCount
         )
@@ -1698,6 +1738,108 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
 
     private func refreshHostingView() {
         hostingView?.rootView = buildMainContentView()
+        titlebarHeaderHostingView?.rootView = buildTitlebarHeaderContentView()
+        missionMapOverlayHost?.rootView = buildMissionMapOverlayView()
+    }
+
+    private func buildMissionMapOverlayView() -> MissionMapOverlayView {
+        MissionMapOverlayView(
+            gitPoller: missionMapGitPoller,
+            selection: missionMapSelection,
+            panes: { [weak self] in self?.missionMapPanes() ?? [] },
+            cardOffsets: { [weak self] in self?.missionMapCardOffsets() ?? [:] },
+            fixtureOverride: missionMapFixtureOverride,
+            onFocusSurface: { [weak self] surfaceID in self?.missionMapCardDoubleClicked(surfaceID: surfaceID) },
+            onSelectCard: { [weak self] surfaceID in self?.missionMapCardClicked(surfaceID: surfaceID) },
+            onBackgroundClick: { [weak self] in self?.missionMapBackgroundClicked() },
+            onEscape: { [weak self] in self?.missionMapEscapePressed() },
+            onSelectableIDsChange: { [weak self] ids in self?.missionMapSelectableIDsChanged(ids) },
+            onAllow: { [weak self] requestID in self?.allowApprovalFromMissionMap(requestID) },
+            onOpenApproval: { [weak self] requestID in self?.openApprovalFromMissionMap(requestID) },
+            onMergeWorktreeTask: { [weak self] root in self?.mergeWorktreeTask(worktreeRoot: root) },
+            onDiscardWorktreeTask: { [weak self] root in self?.discardWorktreeTask(worktreeRoot: root) },
+            onKeyCatcherReady: { [weak self] view in self?.missionMapKeyCatcherReady(view) },
+            onPopoverPlacementChange: { [weak self] placement in
+                self?.missionMapPopoverPlacementChanged(placement)
+            },
+            onCardOffsetChange: { [weak self] surfaceID, offset in
+                self?.missionMapCardOffsetChanged(surfaceID: surfaceID, offset: offset)
+            }
+        )
+    }
+
+    private func installMissionMapHostingView() {
+        guard let contentView = window?.contentView, let hostingView else { return }
+        let mapHost = NSHostingView(rootView: buildMissionMapOverlayView())
+        mapHost.sizingOptions = []
+        mapHost.autoresizingMask = [.width, .height]
+        mapHost.alphaValue = 0
+        contentView.addSubview(mapHost, positioned: .above, relativeTo: hostingView)
+        missionMapOverlayHost = mapHost
+        missionMapHostingView = mapHost
+        layoutMissionMapHostingView()
+        observeRecoveryBarVisibilityForMissionMap(host: mapHost)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            mapHost.animator().alphaValue = 1
+        }
+    }
+
+    private func removeMissionMapHostingView() {
+        guard let mapHost = missionMapHostingView else { return }
+        missionMapHostingView = nil
+        missionMapOverlayHost = nil
+        guard let contentView = mapHost.superview else { return }
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: mapHost) {
+            window?.makeFirstResponder(nil)
+        }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.15
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        contentView.wantsLayer = true
+        contentView.layer?.add(fade, forKey: kCATransition)
+        mapHost.removeFromSuperview()
+    }
+
+    private func layoutMissionMapHostingView() {
+        guard let mapHost = missionMapHostingView, let contentView = mapHost.superview, let hostingView else { return }
+        let bounds = contentView.bounds
+        let barHeight = recoveryBarModel.showRecoveryBar ? recoveryBarHeight : 0
+        let coveredTop = min(bounds.height, hostingView.safeAreaInsets.top + barHeight)
+        let originY = contentView.isFlipped ? bounds.minY + coveredTop : bounds.minY
+        mapHost.frame = NSRect(x: bounds.minX, y: originY, width: bounds.width, height: bounds.height - coveredTop)
+    }
+
+    private func observeRecoveryBarVisibilityForMissionMap(host: NSView) {
+        guard missionMapHostingView === host else { return }
+        withObservationTracking {
+            _ = recoveryBarModel.showRecoveryBar
+        } onChange: { [weak self, weak host] in
+            Task { @MainActor [weak self, weak host] in
+                guard let self, let host, self.missionMapHostingView === host else { return }
+                self.layoutMissionMapHostingView()
+                self.observeRecoveryBarVisibilityForMissionMap(host: host)
+            }
+        }
+    }
+
+    private func recoveryBarHeightChanged(_ height: CGFloat) {
+        recoveryBarHeight = height
+        layoutMissionMapHostingView()
+    }
+
+    private func restackMissionMapLayers(above mainHosting: NSView) {
+        guard let contentView = window?.contentView else { return }
+        var anchor = mainHosting
+        if let mapHost = missionMapHostingView {
+            contentView.addSubview(mapHost, positioned: .above, relativeTo: anchor)
+            anchor = mapHost
+        }
+        if missionMapPopoverHost.isShown {
+            missionMapPopoverHost.restack(above: anchor)
+        }
     }
 
     /// Called by `AppDelegate.broadcastHasPreservedSessionSnapshotToRecoveryBars()`
@@ -1709,24 +1851,19 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// `private`: called from AppDelegate.swift, a different file.
     func refreshRecoveryBar() {
         refreshHostingView()
+        layoutMissionMapHostingView()
     }
 
-    /// Not `private`: pinned by `CalyxWindowControllerToggleMissionMapTests`.
     func recreateHostingView() {
         guard let contentView = window?.contentView else { return }
-        let mainContent = buildMainContentView()
-        let newHosting = NSHostingView(rootView: mainContent)
-        newHosting.frame = contentView.bounds
-        newHosting.autoresizingMask = [.width, .height]
+        let newHosting = makeHostingView(in: contentView)
         contentView.addSubview(newHosting)
         newHosting.layoutSubtreeIfNeeded()
         hostingView?.removeFromSuperview()
         self.hostingView = newHosting
-        // The new hosting view was added on top; the map's popover must
-        // stay above it.
-        if missionMapPopoverHost.isShown {
-            missionMapPopoverHost.restack(above: newHosting)
-        }
+        titlebarHeaderHostingView?.rootView = buildTitlebarHeaderContentView()
+        restackMissionMapLayers(above: newHosting)
+        layoutMissionMapHostingView()
     }
 
     // MARK: - Split Container Management
@@ -2517,34 +2654,24 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Opens Mission Map (no-op if already shown). Also the tab context
-    /// menu's "Show All Tabs" entry point, which opens rather than toggles.
     func showMissionMap() {
         guard !windowSession.showMissionMap else { return }
         dismissCommandPalette()
         dismissComposeOverlay()
-        // Both dismissals above can queue a `restoreFocus()` that would
-        // pull first responder back to the terminal after the map's key
-        // catcher takes it; advancing the request ID after them turns
-        // that queued attempt into a no-op.
         focusRequestID &+= 1
         focusedController?.setFocus(false)
         windowSession.showMissionMap = true
         missionMapGitPoller.start { [weak self] in
-            // The same cwd each card resolves (entry cwd first), so
-            // the poller fetches the badge the card looks up.
             self?.missionMapPanes().compactMap { pane in
                 MissionMapSnapshotBuilder.resolvedCwd(
                     entryCwd: AgentRegistry.shared.entries[pane.surfaceID]?.cwd, paneCwd: pane.cwd
                 )
             } ?? []
         }
+        installMissionMapHostingView()
         refreshHostingView()
     }
 
-    /// Hides Mission Map. `restoresFocus: false` is for callers that move
-    /// focus somewhere themselves right after (a card opened, another
-    /// overlay opening).
     func dismissMissionMap(restoresFocus: Bool = true) {
         guard windowSession.showMissionMap else { return }
         windowSession.showMissionMap = false
@@ -2552,10 +2679,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         missionMapKeyCatcher = nil
         missionMapSelection.clear()
         missionMapPopoverHost.hide()
+        removeMissionMapHostingView()
         refreshHostingView()
         guard restoresFocus, let tab = activeTab else { return }
-        // Same per-content restore as `dismissCommandPalette()`: unlike
-        // the Compose overlay, the map opens over any tab kind.
         switch tab.content {
         case .terminal:
             restoreFocus()
@@ -2576,19 +2702,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         return LiveCockpitAppAccess().listPanes().filter { $0.windowID == windowID }
     }
 
-    /// Shows, moves or hides the selected line's popover as the map
-    /// reports its placement (in the main hosting view's coordinates).
-    /// Not `private`: pinned by `CalyxWindowControllerToggleMissionMapTests`.
-    ///
-    /// A `nil` placement hides the popover only once no line is selected:
-    /// while one is, `nil` just means the (re-identified) map has not
-    /// measured that line's popover yet -- e.g. right after switching the
-    /// selection from one line to another -- so the popover stays where it
-    /// is until the next placement moves it. A placement for a line other
-    /// than the selected one is a stale report and is ignored. Closing the
-    /// map hides the popover in `dismissMissionMap`.
     func missionMapPopoverPlacementChanged(_ placement: MissionMapPopoverPlacementInfo?) {
-        guard windowSession.showMissionMap, let contentView = window?.contentView, let hostingView else {
+        guard windowSession.showMissionMap, let contentView = window?.contentView, let mapHost = missionMapHostingView else {
             missionMapPopoverHost.hide()
             return
         }
@@ -2599,7 +2714,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         guard placement.edgeID == missionMapSelection.edgeID else { return }
-        missionMapPopoverHost.show(placement, in: contentView, above: hostingView) { [weak self] in
+        missionMapPopoverHost.show(placement, in: contentView, above: mapHost) { [weak self] in
             self?.missionMapPopoverCloseClicked()
         }
     }
@@ -3697,13 +3812,6 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     // `window?.windowController as? CalyxWindowController` (mirrors
     // `SurfaceView.isActiveTabSplit`'s identical reverse lookup).
 
-    /// `CloseFocusedTarget` (top-level, near `TitlePromptScope` above)
-    /// is this pure function's return type — see its own doc comment
-    /// for the full decision contract.
-    ///
-    /// Pure function (testable). Same existing idiom as
-    /// `AppDelegate.matchKeyEvent` / `adjacentWindowIndex` /
-    /// `CalyxWindow.shouldPerformZoom`.
     static func closeFocusedTarget(tabID: UUID?, content: TabContent?, focusedLeafID: UUID?) -> CloseFocusedTarget {
         guard let tabID else { return .window }
         guard case .terminal = content, let focusedLeafID else { return .tab(tabID) }
@@ -4789,8 +4897,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         splitContainerView?.apply(
             style: style,
             contentInsets: PaneLayoutGeometry.outerInsets(
-                sidebarVisible: windowSession.showSidebar,
-                tabBarVisible: !(windowSession.activeGroup?.tabs ?? []).isEmpty,
+                cardTopFollowsHeaderPills: !recoveryBarModel.showRecoveryBar,
                 style: style
             )
         )
@@ -5587,14 +5694,59 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        // SplitContainerView handles resize via autoresizingMask + resizeSubviews
+        updateTrafficLightsTrailingX()
+        layoutMissionMapHostingView()
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         preFullScreenFrame = window?.frame
+        setChromeFullScreen(true)
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        setChromeFullScreen(false)
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        setChromeFullScreen(false)
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        setChromeFullScreen(true)
+    }
+
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        proposedOptions.union([.fullScreen, .autoHideMenuBar])
+    }
+
+    private func setChromeFullScreen(_ isFullScreen: Bool) {
+        guard windowChromeState.isFullScreen != isFullScreen else { return }
+        windowChromeState.isFullScreen = isFullScreen
+        updateTrafficLightsTrailingX()
+        layoutMissionMapHostingView()
+    }
+
+    private func updateTrafficLightsTrailingX() {
+        let trailingX = measuredTrafficLightsTrailingX()
+        guard windowChromeState.trafficLightsTrailingX != trailingX else { return }
+        windowChromeState.trafficLightsTrailingX = trailingX
+    }
+
+    private func measuredTrafficLightsTrailingX() -> CGFloat? {
+        guard let window else { return nil }
+        let visibleButtons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+        guard !visibleButtons.isEmpty else { return nil }
+        let reference: NSView? = titlebarHeaderHostingView.flatMap { header in
+            visibleButtons.allSatisfy { $0.window === header.window } ? header : nil
+        }
+        return visibleButtons.map { $0.convert($0.bounds, to: reference).maxX }.max()
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
+        updateTrafficLightsTrailingX()
+        layoutMissionMapHostingView()
         trackedFullScreen = true
         if !isRestoring {
             requestSave()
@@ -5603,7 +5755,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        // Preserve tracked fullscreen state during close sequence so shutdown snapshot records fullscreen.
+        updateTrafficLightsTrailingX()
+        layoutMissionMapHostingView()
         guard !isClosingForShutdown else { return }
         trackedFullScreen = false
         preFullScreenFrame = nil

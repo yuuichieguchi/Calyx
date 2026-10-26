@@ -16,6 +16,12 @@ enum ColorLuminance {
              + 0.0722 * linearize(c.blueComponent) * a
     }
 
+    static func contrastRatio(_ a: NSColor, _ b: NSColor) -> CGFloat {
+        let first = relativeLuminance(a)
+        let second = relativeLuminance(b)
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
     /// Returns true when the background is light enough that dark text is needed.
     /// Threshold 0.179 is the WCAG 4.5:1 contrast boundary against pure white.
     static func prefersDarkText(for background: NSColor) -> Bool {

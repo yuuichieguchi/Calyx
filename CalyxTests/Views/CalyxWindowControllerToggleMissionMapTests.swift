@@ -211,10 +211,7 @@ final class CalyxWindowControllerMissionMapPopoverStackingTests: XCTestCase {
         )
     }
 
-    /// After the popover is shown and the main hosting view is recreated
-    /// (which adds the new one on top), the popover's view must sit
-    /// directly above the NEW main hosting view in the content view.
-    func test_recreateHostingView_restacksPopoverHostDirectlyAboveNewMainHostingView() throws {
+    func test_recreateHostingView_stacksMapHostingViewAboveNewMainHostingView_andPopoverHostDirectlyAboveMap() throws {
         let (controller, window, fixture) = makeOpenFixtureMapController()
         let contentView = try XCTUnwrap(window.contentView)
 
@@ -232,8 +229,12 @@ final class CalyxWindowControllerMissionMapPopoverStackingTests: XCTestCase {
         let subviews = contentView.subviews
         let newMainIndex = try XCTUnwrap(subviews.firstIndex { $0 is NSHostingView<MainContentView> })
         XCTAssertFalse(subviews[newMainIndex] === oldMain, "Precondition: the main hosting view was recreated")
+        let mapView = try XCTUnwrap(controller.missionMapHostingView, "The map hosting view must exist while the map is shown")
+        let mapIndex = try XCTUnwrap(subviews.firstIndex(of: mapView))
         let hostIndex = try XCTUnwrap(subviews.firstIndex(of: hostView))
-        XCTAssertEqual(hostIndex, newMainIndex + 1, "The popover host must sit directly above the new main hosting view")
+        XCTAssertLessThan(newMainIndex, mapIndex, "The map hosting view must sit above the new main hosting view")
+        XCTAssertLessThan(mapIndex, hostIndex, "The popover host must sit above the map hosting view")
+        XCTAssertEqual(hostIndex, mapIndex + 1, "The popover host must sit directly above the map hosting view")
     }
 
     /// Switching the selection A -> B: the re-identified map reports `nil`
@@ -264,9 +265,9 @@ final class CalyxWindowControllerMissionMapPopoverStackingTests: XCTestCase {
             edge: edgeB, rect: rectB, emphasized: true
         ))
         XCTAssertTrue(host.isShown)
-        let mainHosting = try XCTUnwrap(contentView.subviews.first { $0 is NSHostingView<MainContentView> })
+        let missionMapHost = try XCTUnwrap(controller.missionMapHostingView)
         XCTAssertEqual(
-            try XCTUnwrap(host.view).frame, contentView.convert(rectB, from: mainHosting),
+            try XCTUnwrap(host.view).frame, contentView.convert(rectB, from: missionMapHost),
             "B's placement must move the popover to B's rect"
         )
 
