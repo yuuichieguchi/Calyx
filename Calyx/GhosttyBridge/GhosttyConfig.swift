@@ -174,16 +174,20 @@ final class GhosttyConfigManager {
     /// Builds the text of the Calyx-managed runtime override block, plus an
     /// appended foreground override line when `foregroundOverrideLine`
     /// returns one. Pure function: no I/O, no UserDefaults access.
+    /// With macOS Reduce Transparency the window draws an opaque theme-color
+    /// sheet (`GlassTheme.reducedTransparencyFill`), so cells and the text
+    /// color are computed for full opacity.
     static func runtimeOverrideText(
         glassOpacity: Double,
         opacityCells: Bool,
         preset: String,
-        customHex: String
+        customHex: String,
+        reduceTransparency: Bool = false
     ) -> String {
-        let clampedOpacity = max(0.0, min(1.0, glassOpacity))
+        let effectiveOpacity = reduceTransparency ? 1.0 : max(0.0, min(1.0, glassOpacity))
         let text = """
         # --- Calyx Runtime Override (managed) ---
-        background-opacity = \(String(format: "%.3f", clampedOpacity))
+        background-opacity = \(String(format: "%.3f", effectiveOpacity))
         background-blur = macos-glass-regular
         background-opacity-cells = \(opacityCells ? "true" : "false")
         # --- End Calyx Runtime Override ---
@@ -193,7 +197,7 @@ final class GhosttyConfigManager {
         if let fgLine = foregroundOverrideLine(
             preset: preset,
             customHex: customHex,
-            glassOpacity: clampedOpacity
+            glassOpacity: effectiveOpacity
         ) {
             finalText += "\n\(fgLine)"
         }
@@ -210,7 +214,8 @@ final class GhosttyConfigManager {
                 glassOpacity: sliderOpacity,
                 opacityCells: UserDefaults.standard.bool(forKey: "terminalGlassOpacityCells"),
                 preset: UserDefaults.standard.string(forKey: "themeColorPreset") ?? "original",
-                customHex: UserDefaults.standard.string(forKey: "themeColorCustomHex") ?? ThemeColorPreset.defaultCustomHex
+                customHex: UserDefaults.standard.string(forKey: "themeColorCustomHex") ?? ThemeColorPreset.defaultCustomHex,
+                reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             )
 
             try (finalText + "\n").write(to: calyxRuntimeOverrideURL, atomically: true, encoding: .utf8)
