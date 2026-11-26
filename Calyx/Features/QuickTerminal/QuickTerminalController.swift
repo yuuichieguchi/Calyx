@@ -305,7 +305,8 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
     /// which is N/A here (see `handleSurfaceClosed()`'s doc comment).
     @objc private func handleCloseSurfaceNotification(_ notification: Notification) {
         guard let surfaceView = notification.object as? SurfaceView else { return }
-        processCloseSurface(surfaceView: surfaceView)
+        let processAlive = notification.userInfo?["process_alive"] as? Bool ?? false
+        processCloseSurface(surfaceView: surfaceView, processAlive: processAlive)
     }
 
     /// Not `private` (mirrors `CalyxWindowController.processChildExited`'s
@@ -318,10 +319,23 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
     /// for another window's surface can never match and this stays a
     /// safe no-op for it. Also a safe no-op once `tab` is already `nil`
     /// — see `handleSurfaceClosed()`'s doc comment for why that matters
-    /// for re-entrancy.
-    func processCloseSurface(surfaceView: SurfaceView) {
-        guard let tab = self.tab, tab.registry.id(for: surfaceView) != nil else { return }
+    /// for re-entrancy, and for the re-entrant callback while the
+    /// registry is destroying the surface (`isBeingDestroyed`). When
+    /// `processAlive` is true the user is asked first
+    /// (`CloseConfirmation.closeTerminal`), and the guards are re-checked
+    /// after a Close answer.
+    func processCloseSurface(surfaceView: SurfaceView, processAlive: Bool = false) {
+        guard ownsClosableSurface(surfaceView) else { return }
+        if processAlive {
+            guard CloseConfirmation.confirm(.closeTerminal) else { return }
+            guard ownsClosableSurface(surfaceView) else { return }
+        }
         handleSurfaceClosed()
+    }
+
+    private func ownsClosableSurface(_ surfaceView: SurfaceView) -> Bool {
+        guard let tab = self.tab, let id = tab.registry.id(for: surfaceView) else { return false }
+        return !tab.registry.isBeingDestroyed(id)
     }
 
     /// Tears down the quick terminal's own tab/surfaces and hides the

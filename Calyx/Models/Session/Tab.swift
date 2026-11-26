@@ -66,6 +66,11 @@ class Tab: Identifiable {
     var isPreview: Bool = false
     var lastNotificationTime: Date?
     let registry: SurfaceRegistry
+
+    /// True when closing this tab would kill a still-running process.
+    var needsCloseConfirmation: Bool {
+        registry.allIDs.contains { registry.needsConfirmQuit($0) }
+    }
     /// calyx-session references for this tab's persistent-session
     /// leaves, keyed by leaf (surface) UUID. Empty for a tab with no
     /// persistent sessions. Mirrored to `TabSnapshot.sessionRefs` by

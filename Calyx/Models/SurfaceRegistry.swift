@@ -186,6 +186,8 @@ final class SurfaceRegistry {
             // `view(for:)`/`id(for:)`) correctly stop resolving it
             // afterward, matching what destroying a real entry does.
             _testViewsByID.removeValue(forKey: id)
+            _testNeedsConfirmQuitByID.removeValue(forKey: id)
+            _testBeingDestroyedIDs.remove(id)
             #endif
             // No live entry to defer/already-destroyed-check against --
             // the command-log orphan gating below doesn't depend on one
@@ -352,5 +354,45 @@ final class SurfaceRegistry {
         _testViewsByID[id] = view
         SurfaceLocator.shared.registerView(id: id, view: view)
     }
+
+    private var _testNeedsConfirmQuitByID: [UUID: Bool] = [:]
+    private var _testBeingDestroyedIDs: Set<UUID> = []
+
+    /// Test-only: overrides `needsConfirmQuit(_:)` for `id`.
+    /// DO NOT use from production code.
+    func _testSetNeedsConfirmQuit(_ id: UUID, _ value: Bool) {
+        _testNeedsConfirmQuitByID[id] = value
+    }
+
+    /// Test-only: makes `isBeingDestroyed(_:)` report true for `id`.
+    /// DO NOT use from production code.
+    func _testMarkBeingDestroyed(_ id: UUID) {
+        _testBeingDestroyedIDs.insert(id)
+    }
     #endif
+
+    /// Whether closing `id` would kill a process that is still running,
+    /// per libghostty's `confirm-close-surface` handling.
+    func needsConfirmQuit(_ id: UUID) -> Bool {
+        #if DEBUG
+        if let value = _testNeedsConfirmQuitByID[id] { return value }
+        #endif
+        return entries[id]?.controller.needsConfirmQuit ?? false
+    }
+
+    /// `destroySurface` marks the entry `.destroyed` and then calls
+    /// `requestClose()`, which makes libghostty invoke the close callback
+    /// again synchronously (ghostty/src/apprt/embedded.zig
+    /// `ghostty_surface_request_close` -> `core_surface.close()`) before
+    /// the entry is removed. This tells that re-entrant close apart from
+    /// a real close request.
+    func isBeingDestroyed(_ id: UUID) -> Bool {
+        #if DEBUG
+        if _testBeingDestroyedIDs.contains(id) { return true }
+        #endif
+        switch entries[id]?.state {
+        case .destroyed, .detaching: return true
+        case .creating, .attached, nil: return false
+        }
+    }
 }

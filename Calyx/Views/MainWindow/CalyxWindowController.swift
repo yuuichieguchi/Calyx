@@ -495,7 +495,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     private enum DeferredReconnectEvent {
         case childExited(surfaceView: SurfaceView)
         case decision(surfaceID: UUID, decision: SessionReconnectDecision)
-        case closeSurface(surfaceView: SurfaceView)
+        case closeSurface(surfaceView: SurfaceView, processAlive: Bool)
     }
     private var deferredReconnectEvents: [DeferredReconnectEvent] = []
 
@@ -1538,9 +1538,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// cleared mid-close. Emptying the last
     /// managed window this way does not terminate the app (see
     /// `AppDelegate.applicationShouldTerminateAfterLastWindowClosed`), so
-    /// there is nothing left to confirm or mark confirmed here: AppKit's
-    /// own default `windowShouldClose` (this controller does not
-    /// override it) just closes the window.
+    /// there is nothing left to confirm or mark confirmed here.
+    /// `window.close()` bypasses `windowShouldClose(_:)`, so no
+    /// close-window prompt is shown.
     private func closeLastWindow() {
         isClosingForShutdown = true
         window?.close()
@@ -2411,7 +2411,14 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         // Prevent double execution
         guard !closingTabIDs.contains(tabID) else { return }
 
-        guard let (tab, group) = windowSession.groups.tabAndGroup(tabID: tabID) else { return }
+        guard var (tab, group) = windowSession.groups.tabAndGroup(tabID: tabID) else { return }
+
+        if tab.needsCloseConfirmation {
+            guard CloseConfirmation.confirm(.closeTab) else { return }
+            guard !closingTabIDs.contains(tabID),
+                  let current = windowSession.groups.tabAndGroup(tabID: tabID) else { return }
+            (tab, group) = current
+        }
 
         closingTabIDs.insert(tabID)
 
@@ -3225,8 +3232,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// normally rather than be silently dropped.
     @objc private func handleCloseSurfaceNotification(_ notification: Notification) {
         guard let surfaceView = notification.object as? SurfaceView else { return }
-        deferOrRun(.closeSurface(surfaceView: surfaceView)) { [weak self] in
-            self?.processCloseSurface(surfaceView: surfaceView)
+        let processAlive = notification.userInfo?["process_alive"] as? Bool ?? false
+        deferOrRun(.closeSurface(surfaceView: surfaceView, processAlive: processAlive)) { [weak self] in
+            self?.processCloseSurface(surfaceView: surfaceView, processAlive: processAlive)
         }
     }
 
@@ -3244,11 +3252,32 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// session the same as
     /// closeTab(id:)/closeActiveGroup()/closeAllTabsInGroup(id:) do. A
     /// stale surfaceView (already closed some other way) is a safe
-    /// no-op via `findTab`'s lookup.
-    private func processCloseSurface(surfaceView: SurfaceView) {
-        guard let (owningTab, owningGroup) = findTab(for: surfaceView) else { return }
-        guard let surfaceID = owningTab.registry.id(for: surfaceView) else { return }
-        closeSurfaceAndCleanUp(tab: owningTab, group: owningGroup, surfaceID: surfaceID)
+    /// no-op via `findOwner`'s lookup. When `processAlive` is true the
+    /// user is asked first (`CloseConfirmation.closeTerminal`). Internal
+    /// so tests can call it directly.
+    func processCloseSurface(surfaceView: SurfaceView, processAlive: Bool) {
+        guard closableOwner(of: surfaceView) != nil else { return }
+        if processAlive {
+            guard CloseConfirmation.confirm(.closeTerminal) else { return }
+        }
+        guard let owner = closableOwner(of: surfaceView) else { return }
+        closeSurfaceAndCleanUp(tab: owner.tab, group: owner.group, surfaceID: owner.surfaceID)
+    }
+
+    private func closableOwner(of surfaceView: SurfaceView) -> (tab: Tab, group: TabGroup, surfaceID: UUID)? {
+        guard let owner = findOwner(of: surfaceView) else { return nil }
+        guard !closingTabIDs.contains(owner.tab.id) else { return nil }
+        // The close callback libghostty fires re-entrantly from our own
+        // `destroySurface` -> `requestClose()` is not a close request.
+        guard !owner.tab.registry.isBeingDestroyed(owner.surfaceID) else { return nil }
+        return owner
+    }
+
+    /// True when any tab in this window would kill a still-running process.
+    var needsCloseConfirmation: Bool {
+        windowSession.groups.contains { group in
+            group.tabs.contains { $0.needsCloseConfirmation }
+        }
     }
 
     /// Shared surface-teardown sequence: kill (or, when `killSessions`
@@ -3602,15 +3631,26 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             closeTab(id: tab.id)
 
         case GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER:
-            closeTabs(group.tabs.filter { $0.id != tab.id }, in: group)
+            confirmAndCloseTabs(group.tabs.filter { $0.id != tab.id }, in: group, prompt: .closeOtherTabs)
 
         case GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT:
             guard let targetIndex = group.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-            closeTabs(Array(group.tabs[(targetIndex + 1)...]), in: group)
+            confirmAndCloseTabs(Array(group.tabs[(targetIndex + 1)...]), in: group, prompt: .closeTabsOnTheRight)
 
         default:
             logger.warning("Unknown close_tab mode: \(mode.rawValue)")
         }
+    }
+
+    private func confirmAndCloseTabs(_ victims: [Tab], in group: TabGroup, prompt: CloseConfirmation.Prompt) {
+        guard victims.contains(where: \.needsCloseConfirmation) else {
+            closeTabs(victims, in: group)
+            return
+        }
+        guard CloseConfirmation.confirm(prompt) else { return }
+        let victimIDs = Set(victims.map(\.id))
+        guard let currentGroup = windowSession.groups.first(where: { $0.id == group.id }) else { return }
+        closeTabs(currentGroup.tabs.filter { victimIDs.contains($0.id) }, in: currentGroup)
     }
 
     /// Closes every `(tab, group)` pair in `victims`, across one or more
@@ -3724,14 +3764,26 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     func closeGroups(relativeTo groupID: UUID, mode: GroupCloseMode) {
         let groups = windowSession.groups
         guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        let victims: [TabGroup]
+        let prompt: CloseConfirmation.Prompt
         switch mode {
         case .this:
-            closeGroups([groups[index]])
+            victims = [groups[index]]
+            prompt = .closeGroup
         case .others:
-            closeGroups(groups.filter { $0.id != groupID })
+            victims = groups.filter { $0.id != groupID }
+            prompt = .closeOtherGroups
         case .below:
-            closeGroups(Array(groups[(index + 1)...]))
+            victims = Array(groups[(index + 1)...])
+            prompt = .closeGroupsBelow
         }
+        guard victims.contains(where: { $0.tabs.contains(where: \.needsCloseConfirmation) }) else {
+            closeGroups(victims)
+            return
+        }
+        guard CloseConfirmation.confirm(prompt) else { return }
+        let currentGroups = windowSession.groups
+        closeGroups(victims.compactMap { victim in currentGroups.first { $0.id == victim.id } })
     }
 
     /// The tab context menu's entry into `processCloseTab(tab:group:mode:)`.
@@ -3765,11 +3817,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// on the posted surface, or key-window status for an app-targeted
     /// broadcast with no surface at all) BEFORE ever calling this method.
     ///
-    /// `window?.performClose(nil)`, NOT `window?.close()`: stale doc note
-    /// corrected — this controller no longer implements
-    /// `windowShouldClose(_:)` (removed in `95cfcebff`, window-lifetime
-    /// redesign), so there is no per-window confirm-quit gate on this
-    /// path any more, and the unsent-review-comments guard
+    /// `window?.performClose(nil)`, NOT `window?.close()`: it goes
+    /// through `windowShouldClose(_:)`, which shows the close-window
+    /// prompt when a process is still running. The unsent-review-comments guard
     /// (`closeTab(id:)`'s own `NSAlert`) does not apply here either —
     /// `windowWillClose` below tears down every tab directly, never
     /// through `closeTab(id:)`. `performClose(nil)` is kept anyway as
@@ -4383,8 +4433,10 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                 deferOrRun(event) { [weak self] in self?.processChildExited(surfaceView: surfaceView) }
             case .decision(let surfaceID, let decision):
                 handleSessionReconnectDecision(surfaceID: surfaceID, decision: decision)
-            case .closeSurface(let surfaceView):
-                deferOrRun(event) { [weak self] in self?.processCloseSurface(surfaceView: surfaceView) }
+            case .closeSurface(let surfaceView, let processAlive):
+                deferOrRun(event) { [weak self] in
+                    self?.processCloseSurface(surfaceView: surfaceView, processAlive: processAlive)
+                }
             }
         }
     }
@@ -5569,6 +5621,16 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - NSWindowDelegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isClosingForShutdown || isAppActuallyTerminating { return true }
+        guard needsCloseConfirmation else { return true }
+        guard CloseConfirmation.confirm(.closeWindow) else { return false }
+        // `closeLastWindow()`/`AppDelegate.closeAllWindows()` set this right
+        // before `window.close()`: if set now, the window already closed
+        // while the prompt was up and must not be closed a second time.
+        return !isClosingForShutdown
+    }
 
     func windowDidBecomeKey(_ notification: Notification) {
         GhosttyAppController.shared.setFocus(true)
