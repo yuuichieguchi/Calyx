@@ -4,6 +4,7 @@
 // Tests for GhosttyConfigManager preset template and migration helpers.
 // Verifies deprecated keys are removed from preset and existing configs.
 
+import AppKit
 import Testing
 @testable import Calyx
 
@@ -459,5 +460,113 @@ struct GhosttyConfigRuntimeOverrideTextTests {
         )
         #expect(!result.contains("foreground ="),
                 "The ghostty preset must not append a foreground override line")
+    }
+}
+
+@MainActor
+@Suite("GhosttyConfigManager.runtimeOverrideText reduceTransparency Tests")
+struct GhosttyConfigRuntimeOverrideReduceTransparencyTests {
+
+    @Test("reduceTransparency true forces background-opacity = 1.000 at slider 0.3")
+    func reduceTransparencyForcesFullBackgroundOpacity() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.3,
+            opacityCells: false,
+            preset: "original",
+            customHex: "#000000",
+            reduceTransparency: true
+        )
+        let lines = result.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.contains("background-opacity = 1.000"))
+        #expect(!lines.contains("background-opacity = 0.300"))
+    }
+
+    @Test("reduceTransparency true picks the foreground for full opacity")
+    func reduceTransparencyUsesFullOpacityForeground() throws {
+        let fullOpacityLine = try #require(GhosttyConfigManager.foregroundOverrideLine(
+            preset: "custom",
+            customHex: "#F0F0F0",
+            glassOpacity: 1.0
+        ))
+        let reduced = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.0,
+            opacityCells: false,
+            preset: "custom",
+            customHex: "#F0F0F0",
+            reduceTransparency: true
+        )
+        let normal = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.0,
+            opacityCells: false,
+            preset: "custom",
+            customHex: "#F0F0F0",
+            reduceTransparency: false
+        )
+        #expect(fullOpacityLine == "foreground = #000000")
+        #expect(reduced.hasSuffix("\n" + fullOpacityLine))
+        #expect(normal.hasSuffix("\nforeground = #FFFFFF"))
+        #expect(reduced != normal)
+    }
+
+    @Test("reduceTransparency false matches the default output", arguments: [-0.5, 0.0, 0.3, 0.7, 1.0, 1.5])
+    func reduceTransparencyFalseMatchesDefault(glassOpacity: Double) {
+        for preset in ["original", "custom", "ghostty"] {
+            let explicit = GhosttyConfigManager.runtimeOverrideText(
+                glassOpacity: glassOpacity,
+                opacityCells: true,
+                preset: preset,
+                customHex: "#F0F0F0",
+                reduceTransparency: false
+            )
+            let defaulted = GhosttyConfigManager.runtimeOverrideText(
+                glassOpacity: glassOpacity,
+                opacityCells: true,
+                preset: preset,
+                customHex: "#F0F0F0"
+            )
+            #expect(explicit == defaulted)
+        }
+    }
+
+    @Test("ghostty preset with reduceTransparency true has no foreground line")
+    func ghosttyPresetReduceTransparencyHasNoForeground() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.3,
+            opacityCells: false,
+            preset: "ghostty",
+            customHex: "#AABBCC",
+            reduceTransparency: true
+        )
+        let expected = """
+        # --- Calyx Runtime Override (managed) ---
+        background-opacity = 1.000
+        background-blur = macos-glass-regular
+        background-opacity-cells = false
+        # --- End Calyx Runtime Override ---
+        """
+        #expect(result == expected)
+    }
+}
+
+@MainActor
+@Suite("GhosttyAppController accessibility display options observer Tests", .serialized)
+struct GhosttyAppControllerAccessibilityObserverTests {
+
+    @Test("Accessibility display options change triggers a config reload")
+    func accessibilityDisplayOptionsChangeReloadsConfig() async {
+        let controller = GhosttyAppController.shared
+        var reloadCount = 0
+        controller._reloadConfigHookForTesting = { reloadCount += 1 }
+        defer { controller._reloadConfigHookForTesting = nil }
+
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: NSWorkspace.shared
+        )
+        for _ in 0..<100 where reloadCount == 0 {
+            await Task.yield()
+        }
+
+        #expect(reloadCount == 1)
     }
 }

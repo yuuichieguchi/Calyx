@@ -60,11 +60,13 @@ final class GhosttyAppController {
         guard GhosttyFFI.initialize() else {
             logger.critical("ghostty_init failed")
             self.configManager = GhosttyConfigManager()
+            registerAccessibilityDisplayObserver()
             self.readiness = .error
             return
         }
 
         self.configManager = GhosttyConfigManager()
+        registerAccessibilityDisplayObserver()
         guard configManager.isLoaded, let config = configManager.config else {
             logger.critical("Failed to load configuration")
             self.readiness = .error
@@ -149,7 +151,16 @@ final class GhosttyAppController {
         GhosttyFFI.appKeyboardChanged(app)
     }
 
+    #if DEBUG
+    /// Test seam: invoked at the start of every `reloadConfig()` call.
+    /// DO NOT use from production code.
+    var _reloadConfigHookForTesting: (() -> Void)?
+    #endif
+
     func reloadConfig() {
+        #if DEBUG
+        _reloadConfigHookForTesting?()
+        #endif
         guard let app else { return }
 
         let newConfigManager = GhosttyConfigManager()
@@ -294,6 +305,15 @@ final class GhosttyAppController {
         }
     }
 
+    private func registerAccessibilityDisplayObserver() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(accessibilityDisplayOptionsDidChange),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+    }
+
     /// Register for system notifications.
     private func registerNotifications() {
         let center = NotificationCenter.default
@@ -319,6 +339,10 @@ final class GhosttyAppController {
     }
 
     // MARK: - Notification Handlers
+
+    @objc private func accessibilityDisplayOptionsDidChange(_ notification: Notification) {
+        reloadConfig()
+    }
 
     @objc private func keyboardSelectionDidChange(_ notification: Notification) {
         keyboardChanged()
