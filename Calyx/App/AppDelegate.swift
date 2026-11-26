@@ -2131,11 +2131,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// Closing windows -- one at a time or
     /// all at once -- never terminates the app any more
     /// (`applicationShouldTerminateAfterLastWindowClosed` always returns
-    /// `false`), and every OTHER close path in this codebase closes/kills
-    /// silently, without confirming anything first:
-    /// `CalyxWindowController.closeLastWindow()`, `processCloseWindow()`,
-    /// `closeTab`/`closeActiveGroup`/`closeAllTabsInGroup`/
-    /// `closeFocusedSessionSurface` (see each's own doc comment in
+    /// `false`). User-initiated close paths only ask
+    /// (`CloseConfirmation`) when a process is still running, and
+    /// programmatic ones such as `CalyxWindowController.closeLastWindow()`
+    /// and `closeFocusedSessionSurface` never ask
+    /// (see each's own doc comment in
     /// `CalyxWindowController.swift`). `closeTab` and, since they route
     /// through `closeGroups`, `closeActiveGroup`/`closeAllTabsInGroup`
     /// each run the unsent-review-comments prompt per diff tab; none of
@@ -2164,12 +2164,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// `close_all_windows` is not `quit`: Ghostty defaults
     /// `quit-after-last-window-closed` to `false`.
     ///
-    /// Uses `window.close()`, never `performClose(_:)`: mirrors
-    /// `CalyxWindowController.closeLastWindow()`'s own choice. There is
-    /// no `windowShouldClose` override left anywhere in this codebase for
-    /// `performClose` to usefully round-trip through any more.
+    /// When any window has a still-running process, asks once first
+    /// (`CloseConfirmation.closeAllWindows`); Cancel closes nothing.
     ///
-    /// `targets` snapshots `windowControllers` before either loop below:
+    /// Uses `window.close()`, never `performClose(_:)`: mirrors
+    /// `CalyxWindowController.closeLastWindow()`'s own choice, and skips
+    /// each window's own `windowShouldClose(_:)` prompt.
+    ///
+    /// `targets` snapshots `windowControllers` after the prompt and before either loop below:
     /// closing a window synchronously cascades `windowWillClose` ->
     /// `removeWindowController`, which mutates the live array in place,
     /// so iterating the live property directly would skip entries as it
@@ -2184,6 +2186,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// window later in `targets` is already protected even while an
     /// earlier window in the same batch is still mid-close.
     func closeAllWindows() {
+        if windowControllers.contains(where: \.needsCloseConfirmation) {
+            guard CloseConfirmation.confirm(.closeAllWindows) else { return }
+        }
         let targets = windowControllers
         guard !targets.isEmpty else { return }
         for wc in targets { wc.isClosingForShutdown = true }

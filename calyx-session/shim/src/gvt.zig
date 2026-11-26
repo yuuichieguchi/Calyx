@@ -392,7 +392,9 @@ pub export fn gvt_render_replay(
     return 0;
 }
 
-/// Builds the replay byte sequence. Read-only over the terminal:
+/// Builds the replay byte sequence (blank slate, colors, screen
+/// content, modes, cursor position, and the cursor's OSC 133 semantic
+/// state). Read-only over the terminal:
 /// repeated calls must produce identical bytes and leave state intact.
 ///
 /// ghostty's own TerminalFormatter with `Extra.all` is close to what we
@@ -452,6 +454,7 @@ fn renderReplayAlloc(term: *const vt.Terminal) ![]u8 {
             try emitScreenContent(w, primary);
             try emitScreenExtras(w, primary);
             try emitCursorRestore(w, term, primary, false);
+            try emitSemanticPromptState(w, primary);
         }
     }
 
@@ -540,8 +543,36 @@ fn renderReplayAlloc(term: *const vt.Terminal) ![]u8 {
     // Active screen extras, then the cursor restore last.
     try emitScreenExtras(w, term.screens.active);
     try emitCursorRestore(w, term, term.screens.active, true);
+    try emitSemanticPromptState(w, term.screens.active);
 
     return builder.toOwnedSlice();
+}
+
+/// Reproduces the cursor's OSC 133 semantic state (cursor row mark plus
+/// the cursor's prompt/input/output content kind) so a client that
+/// parses the replay on a blank terminal sees `cursorIsAtPrompt()` for
+/// an idle shell. Only 133;P, 133;B and 133;I are emitted: they move no
+/// cursor and are ignored by the client's termio handler, whereas
+/// 133;C/D would send start/stop_command to the app and A/N/L can move
+/// the cursor. The two states P/B/I cannot express (output content on a
+/// marked row; prompt content on an unmarked row) are deliberately left
+/// at the blank-slate default (client: not at a prompt, so Calyx asks
+/// before closing).
+fn emitSemanticPromptState(w: *std.Io.Writer, screen: *const vt.Screen) !void {
+    const cursor = &screen.cursor;
+    if (cursor.semantic_content == .output) return;
+    switch (cursor.page_row.semantic_prompt) {
+        .prompt => try w.writeAll("\x1b]133;P;k=i\x1b\\"),
+        .prompt_continuation => try w.writeAll("\x1b]133;P;k=c\x1b\\"),
+        .none => {},
+    }
+    if (cursor.semantic_content == .input) {
+        if (cursor.semantic_content_clear_eol) {
+            try w.writeAll("\x1b]133;I\x1b\\");
+        } else {
+            try w.writeAll("\x1b]133;B\x1b\\");
+        }
+    }
 }
 
 /// Number of rows up to and including the last row containing text.
@@ -759,6 +790,220 @@ test "total rows of a fresh terminal equals its height" {
     var total: u32 = 0;
     try std.testing.expectEqual(@as(i32, 0), gvt_total_rows(handle, &total));
     try std.testing.expectEqual(@as(u32, 24), total);
+}
+
+const SemanticState = struct {
+    row: vt.page.Row.SemanticPrompt,
+    content: vt.page.Cell.SemanticContent,
+    clear_eol: bool,
+};
+
+fn semanticStateOf(handle: ?*anyopaque) SemanticState {
+    const cursor = &fromHandle(handle).?.terminal.screens.active.cursor;
+    return .{
+        .row = cursor.page_row.semantic_prompt,
+        .content = cursor.semantic_content,
+        .clear_eol = cursor.semantic_content_clear_eol,
+    };
+}
+
+fn atPrompt(handle: ?*anyopaque) bool {
+    return fromHandle(handle).?.terminal.cursorIsAtPrompt();
+}
+
+fn feedAll(handle: ?*anyopaque, bytes: []const u8) !void {
+    try std.testing.expectEqual(@as(i32, 0), gvt_terminal_feed(handle, bytes.ptr, bytes.len));
+}
+
+fn replayOwned(handle: ?*anyopaque) ![]u8 {
+    var ptr: ?[*]u8 = null;
+    var len: usize = 0;
+    try std.testing.expectEqual(@as(i32, 0), gvt_render_replay(handle, &ptr, &len));
+    defer gvt_buffer_free(ptr, len);
+    return std.testing.allocator.dupe(u8, ptr.?[0..len]);
+}
+
+const ReplayPair = struct {
+    daemon: ?*anyopaque,
+    client: ?*anyopaque,
+    replay: []u8,
+
+    fn deinit(self: ReplayPair) void {
+        std.testing.allocator.free(self.replay);
+        gvt_terminal_free(self.client);
+        gvt_terminal_free(self.daemon);
+    }
+};
+
+fn replayIntoFreshClient(daemon: ?*anyopaque) !ReplayPair {
+    const replay = try replayOwned(daemon);
+    errdefer std.testing.allocator.free(replay);
+    const client = gvt_terminal_new(80, 24, 65536);
+    try std.testing.expect(client != null);
+    errdefer gvt_terminal_free(client);
+    try feedAll(client, replay);
+    return .{ .daemon = daemon, .client = client, .replay = replay };
+}
+
+fn daemonFedWith(bytes: []const u8) !?*anyopaque {
+    const daemon = gvt_terminal_new(80, 24, 65536);
+    try std.testing.expect(daemon != null);
+    errdefer gvt_terminal_free(daemon);
+    try feedAll(daemon, bytes);
+    return daemon;
+}
+
+fn expectNoForbiddenSemanticMarks(replay: []const u8) !void {
+    const forbidden = [_][]const u8{
+        "\x1b]133;A",
+        "\x1b]133;N",
+        "\x1b]133;L",
+        "\x1b]133;C",
+        "\x1b]133;D",
+    };
+    for (forbidden) |needle| {
+        try std.testing.expect(std.mem.indexOf(u8, replay, needle) == null);
+    }
+}
+
+fn expectReplayIdempotent(pair: ReplayPair) !void {
+    const again = try replayOwned(pair.client);
+    defer std.testing.allocator.free(again);
+    try std.testing.expectEqualStrings(pair.replay, again);
+}
+
+fn expectSemanticStateCarried(
+    bytes: []const u8,
+    expected: SemanticState,
+    expected_at_prompt: bool,
+) !void {
+    const pair = try replayIntoFreshClient(try daemonFedWith(bytes));
+    defer pair.deinit();
+    try std.testing.expectEqual(expected, semanticStateOf(pair.daemon));
+    try std.testing.expectEqual(expected_at_prompt, atPrompt(pair.daemon));
+    try std.testing.expectEqual(expected, semanticStateOf(pair.client));
+    try std.testing.expectEqual(expected_at_prompt, atPrompt(pair.client));
+    try expectNoForbiddenSemanticMarks(pair.replay);
+    try expectReplayIdempotent(pair);
+}
+
+const osc133_a = "\x1b]133;A\x1b\\";
+const osc133_b = "\x1b]133;B\x1b\\";
+const osc133_i = "\x1b]133;I\x1b\\";
+const osc133_c = "\x1b]133;C\x1b\\";
+const osc133_p_continuation = "\x1b]133;P;k=c\x1b\\";
+
+test "replay keeps an idle zsh-like prompt at the prompt" {
+    try expectSemanticStateCarried(
+        osc133_a ++ "$ " ++ osc133_b,
+        .{ .row = .prompt, .content = .input, .clear_eol = false },
+        true,
+    );
+}
+
+test "replay carries prompt row with input content cleared to eol" {
+    try expectSemanticStateCarried(
+        osc133_a ++ "$ " ++ osc133_i,
+        .{ .row = .prompt, .content = .input, .clear_eol = true },
+        true,
+    );
+}
+
+test "replay carries prompt continuation row with input content" {
+    try expectSemanticStateCarried(
+        osc133_p_continuation ++ "> " ++ osc133_b,
+        .{ .row = .prompt_continuation, .content = .input, .clear_eol = false },
+        true,
+    );
+}
+
+test "replay carries unmarked row with input content" {
+    try expectSemanticStateCarried(
+        osc133_b,
+        .{ .row = .none, .content = .input, .clear_eol = false },
+        true,
+    );
+}
+
+test "replay carries prompt row with prompt content" {
+    try expectSemanticStateCarried(
+        osc133_a ++ "$ ",
+        .{ .row = .prompt, .content = .prompt, .clear_eol = false },
+        true,
+    );
+}
+
+test "replay carries prompt continuation row with prompt content" {
+    try expectSemanticStateCarried(
+        osc133_p_continuation ++ "> ",
+        .{ .row = .prompt_continuation, .content = .prompt, .clear_eol = false },
+        true,
+    );
+}
+
+test "replay of plain output stays not at prompt" {
+    try expectSemanticStateCarried(
+        "hello",
+        .{ .row = .none, .content = .output, .clear_eol = false },
+        false,
+    );
+}
+
+test "replay of a running command emits no semantic marks" {
+    const pair = try replayIntoFreshClient(try daemonFedWith(
+        osc133_a ++ "$ " ++ osc133_b ++ "sleep 30\r\n" ++ osc133_c,
+    ));
+    defer pair.deinit();
+    try std.testing.expect(!atPrompt(pair.daemon));
+    try std.testing.expect(!atPrompt(pair.client));
+    try std.testing.expect(std.mem.indexOf(u8, pair.replay, "\x1b]133;") == null);
+    try expectReplayIdempotent(pair);
+}
+
+test "replay of output on a prompt row lands not at prompt" {
+    const pair = try replayIntoFreshClient(try daemonFedWith(
+        osc133_a ++ "$ " ++ osc133_b ++ "x" ++ osc133_c,
+    ));
+    defer pair.deinit();
+    const daemon_state = semanticStateOf(pair.daemon);
+    try std.testing.expectEqual(vt.page.Row.SemanticPrompt.prompt, daemon_state.row);
+    try std.testing.expectEqual(vt.page.Cell.SemanticContent.output, daemon_state.content);
+    try std.testing.expect(fromHandle(pair.daemon).?.terminal.screens.active.cursor.x != 0);
+    try std.testing.expect(atPrompt(pair.daemon));
+    try std.testing.expect(!atPrompt(pair.client));
+    try expectNoForbiddenSemanticMarks(pair.replay);
+    try expectReplayIdempotent(pair);
+}
+
+test "replay of prompt content on an unmarked row lands not at prompt" {
+    const daemon = try daemonFedWith("$ ");
+    const cursor = &fromHandle(daemon).?.terminal.screens.active.cursor;
+    cursor.page_row.semantic_prompt = .none;
+    cursor.semantic_content = .prompt;
+    try std.testing.expect(atPrompt(daemon));
+    const pair = try replayIntoFreshClient(daemon);
+    defer pair.deinit();
+    try std.testing.expect(!atPrompt(pair.client));
+    try expectNoForbiddenSemanticMarks(pair.replay);
+    try expectReplayIdempotent(pair);
+}
+
+test "replay carries the primary prompt state underneath the alt screen" {
+    const pair = try replayIntoFreshClient(try daemonFedWith(
+        osc133_a ++ "$ " ++ osc133_b ++ "\x1b[?1049h" ++ "vim",
+    ));
+    defer pair.deinit();
+    try std.testing.expect(fromHandle(pair.client).?.terminal.screens.active_key == .alternate);
+    try std.testing.expect(!atPrompt(pair.daemon));
+    try std.testing.expect(!atPrompt(pair.client));
+    try expectNoForbiddenSemanticMarks(pair.replay);
+    try expectReplayIdempotent(pair);
+
+    try feedAll(pair.daemon, "\x1b[?1049l");
+    try feedAll(pair.client, "\x1b[?1049l");
+    try std.testing.expect(atPrompt(pair.daemon));
+    try std.testing.expectEqual(atPrompt(pair.daemon), atPrompt(pair.client));
+    try std.testing.expectEqual(semanticStateOf(pair.daemon), semanticStateOf(pair.client));
 }
 
 /// Helper for `scale16` doc: OSC color replies use 16-bit-per-channel
