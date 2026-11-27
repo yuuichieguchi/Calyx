@@ -12,20 +12,29 @@ enum MCPHeadersHelperScript {
 
     static let fileName = "calyx-mcp-headers"
 
-    /// Prints `{"Authorization":"Bearer <token>"}` when agent-endpoint.json
-    /// passes `AgentEndpointFile.shellResolution` (readable, port/token,
-    /// writer alive), otherwise `{}`; always exits 0 with empty stderr.
+    /// Prints `{"Authorization":"Bearer <token>"}` and exits 0 when
+    /// agent-endpoint.json passes `AgentEndpointFile.shellResolution`
+    /// (readable, port/token, writer alive). On failure it prints `{}` and
+    /// exits 0, except for kind `momonga`, which prints nothing and exits 1.
+    /// Stderr is always empty.
     static let scriptBody: String = """
     #!/bin/sh
     # calyx-mcp-headers: run by Claude Code (`headersHelper` in
-    # ~/.claude.json) and Codex (`http_headers_helper` in
-    # ~/.codex/config.toml) to obtain the Calyx IPC Authorization header.
+    # ~/.claude.json), Codex (`http_headers_helper` in
+    # ~/.codex/config.toml) and MomongaCode (`headersHelper` in
+    # ~/.momonga/mcp/calyx.json, second argument `momonga`) to obtain the
+    # Calyx IPC Authorization header.
     #
-    # Every failure path prints `{}`: Claude Code then sends the request
-    # without Authorization (V3-2), the server answers 401, and the user
-    # sees an auth error rather than a broken config. shellResolution ends
-    # every failure with a bare `exit 0` and no stdout; the EXIT trap turns
-    # each of those into `{}`.
+    # shellResolution ends every failure with a bare `exit 0` and no
+    # stdout; the EXIT trap decides how a failure ends.
+    # - Claude Code and Codex: the trap prints `{}`. The client then sends
+    #   the request without Authorization (V3-2), the server answers 401,
+    #   and the user sees an auth error rather than a broken config.
+    # - MomongaCode: the trap prints nothing and exits 1. MomongaCode then
+    #   sends no request at all, so a process that took the port gets
+    #   neither the initialize request nor the OAuth discovery that `{}`
+    #   would lead to. The kind is read before the trap is set, so a signal
+    #   in between cannot make momonga print `{}`.
     #
     # No surface guard: Claude Code outside Calyx (e.g. Terminal.app)
     # also uses calyx-ipc, so the header is printed whenever the endpoint
@@ -41,7 +50,8 @@ enum MCPHeadersHelperScript {
     # and `emitted=1` makes the EXIT trap append `{}`; the output
     # `{"Authorization":...}{}` is invalid JSON, so (V3-2) Claude Code
     # sends no Authorization and the server answers 401: the window fails
-    # closed.
+    # closed. For momonga the trap exits 1 instead, and MomongaCode does
+    # not use the output of a helper that exits non-zero.
     #
     # Port binding (spec note 17): the config passes the port it was
     # written for as the first argument. A session started before a token
@@ -51,9 +61,9 @@ enum MCPHeadersHelperScript {
     # the positional parameters. A missing or empty argument fails closed.
     exec 2>/dev/null
     emitted=0
-    trap 'if [ "$emitted" != 1 ]; then printf "{}"; fi' EXIT
-    expected_port="$1"
     helper_kind="$2"
+    trap 'if [ "$emitted" != 1 ]; then if [ "$helper_kind" = momonga ]; then exit 1; fi; printf "{}"; fi' EXIT
+    expected_port="$1"
     if [ -z "$expected_port" ]; then
         exit 0
     fi

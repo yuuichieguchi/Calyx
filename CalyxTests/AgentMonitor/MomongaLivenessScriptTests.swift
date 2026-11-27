@@ -108,6 +108,7 @@ final class MomongaLivenessScriptTests: XCTestCase {
         withKeyBlocks: Bool = true,
         withPid: Bool = true,
         removeEndpointFile: Bool = false,
+        endpointOverrides: [String: Any] = [:],
         uuidgenFails: Bool = false
     ) throws -> Run {
         let root = tempDir + "/" + UUID().uuidString
@@ -118,6 +119,13 @@ final class MomongaLivenessScriptTests: XCTestCase {
             install: install
         )
         if removeEndpointFile { try FileManager.default.removeItem(atPath: fixture.endpointFilePath) }
+        if !endpointOverrides.isEmpty {
+            let url = URL(fileURLWithPath: fixture.endpointFilePath)
+            var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            json.merge(endpointOverrides) { _, override in override }
+            try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fixture.endpointFilePath)
+        }
         let recordDir = root + "/record.d"
         let sequencePath = root + "/sequence"
         let psRecord = root + "/ps-record"
@@ -308,9 +316,10 @@ final class MomongaLivenessScriptTests: XCTestCase {
         let run = try run(install: MCPHeadersHelperScript.install(toDirectory:), arguments: [String(port), "momonga"],
                           stdin: "", answer: .validProof, withPid: false)
         XCTAssertEqual(run.stdout, "{\"Authorization\":\"Bearer \(token)\"}")
+        XCTAssertEqual(run.exitCode, 0)
     }
 
-    func test_headersHelper_momonga_everyFailure_printsEmptyObject() throws {
+    func test_headersHelper_momonga_everyFailure_printsNothing_exits1_sendsNoTokenRequest() throws {
         let install = MCPHeadersHelperScript.install(toDirectory:)
         var runs: [(String, Run)] = []
         for answer: Answer in [.proofUnderAnotherKey, .proofOverApprovalDomain, .proofForAnotherNonce,
@@ -325,9 +334,32 @@ final class MomongaLivenessScriptTests: XCTestCase {
                                                answer: .validProof)))
         runs.append(("uuidgen fails", try run(install: install, arguments: [String(port), "momonga"], stdin: "",
                                                answer: .validProof, uuidgenFails: true)))
+        runs.append(("empty port argument", try run(install: install, arguments: ["", "momonga"], stdin: "",
+                                                     answer: .validProof)))
+        XCTAssertEqual(runs.count, 11)
         for (label, run) in runs {
-            XCTAssertEqual(run.stdout, "{}", label)
-            XCTAssertEqual(run.exitCode, 0, label)
+            XCTAssertEqual(run.stdout, "", label)
+            XCTAssertEqual(run.exitCode, 1, label)
+            XCTAssertEqual(run.psInvocations, 0, label)
+            XCTAssertFalse(run.curlRecord.contains(token), label)
+            XCTAssertFalse(run.sequence.contains("other"), label)
+        }
+    }
+
+    func test_headersHelper_momonga_emptyEndpointField_printsNothing_exits1_sendsNoChallenge() throws {
+        let install = MCPHeadersHelperScript.install(toDirectory:)
+        let runs: [(String, Run)] = [
+            ("empty port in endpoint file", try run(install: install, arguments: [String(port), "momonga"], stdin: "",
+                                                     answer: .validProof, endpointOverrides: ["port": ""])),
+            ("empty token in endpoint file", try run(install: install, arguments: [String(port), "momonga"], stdin: "",
+                                                      answer: .validProof, endpointOverrides: ["token": ""])),
+        ]
+        for (label, run) in runs {
+            XCTAssertEqual(run.stdout, "", label)
+            XCTAssertEqual(run.exitCode, 1, label)
+            XCTAssertFalse(run.curlRecord.contains(token), label)
+            XCTAssertFalse(run.sequence.contains("other"), label)
+            XCTAssertEqual(run.sequence, [], label)
             XCTAssertEqual(run.psInvocations, 0, label)
         }
     }
@@ -345,5 +377,30 @@ final class MomongaLivenessScriptTests: XCTestCase {
                           stdin: "", answer: .validProof, withPid: false)
         XCTAssertEqual(run.stdout, "{}")
         XCTAssertEqual(run.sequence, [])
+    }
+
+    func test_headersHelper_codexKind_failures_stillPrintEmptyObject_exit0() throws {
+        let install = MCPHeadersHelperScript.install(toDirectory:)
+        let runs: [(String, Run)] = [
+            ("port mismatch", try run(install: install, arguments: [String(port + 1), "codex"], stdin: "",
+                                       answer: .validProof)),
+            ("no endpoint file", try run(install: install, arguments: [String(port), "codex"], stdin: "",
+                                          answer: .validProof, removeEndpointFile: true)),
+            ("empty port argument", try run(install: install, arguments: ["", "codex"], stdin: "",
+                                             answer: .validProof)),
+            ("empty port in endpoint file", try run(install: install, arguments: [String(port), "codex"], stdin: "",
+                                                     answer: .validProof, endpointOverrides: ["port": ""])),
+            ("empty token in endpoint file", try run(install: install, arguments: [String(port), "codex"], stdin: "",
+                                                      answer: .validProof, endpointOverrides: ["token": ""])),
+        ]
+        for (label, run) in runs {
+            XCTAssertEqual(run.stdout, "{}", label)
+            XCTAssertEqual(run.exitCode, 0, label)
+            XCTAssertFalse(run.sequence.contains("other"), label)
+        }
+        for (label, run) in runs where label.hasSuffix("in endpoint file") {
+            XCTAssertEqual(run.psInvocations, 0, label)
+            XCTAssertFalse(run.curlRecord.contains(token), label)
+        }
     }
 }

@@ -69,22 +69,31 @@ final class MCPHeadersHelperScriptTests: XCTestCase {
         XCTAssertEqual(executableLines.first, "exec 2>/dev/null")
     }
 
-    func test_exitTrap_printsEmptyObjectUnlessEmitted_beforeResolution() throws {
-        let trap = #"trap 'if [ "$emitted" != 1 ]; then printf "{}"; fi' EXIT"#
-        XCTAssertEqual(Array(executableLines.prefix(3)), ["exec 2>/dev/null", "emitted=0", trap])
+    private let trap =
+        #"trap 'if [ "$emitted" != 1 ]; then if [ "$helper_kind" = momonga ]; then exit 1; fi; printf "{}"; fi' EXIT"#
+
+    func test_exitTrap_momongaExits1_otherKindsPrintEmptyObject_unlessEmitted_beforeResolution() throws {
+        XCTAssertEqual(Array(executableLines.prefix(4)), ["exec 2>/dev/null", "emitted=0", #"helper_kind="$2""#, trap])
+        XCTAssertEqual(executableLines.filter { $0.hasPrefix("trap ") }, [trap], "exactly one trap")
         let trapRange = try XCTUnwrap(body.range(of: trap))
         let resolutionRange = try XCTUnwrap(body.range(of: AgentEndpointFile.shellResolution))
         XCTAssertLessThan(trapRange.lowerBound, resolutionRange.lowerBound)
     }
 
-    func test_expectedPortCapture_followsTrap_andPrecedesResolution() throws {
-        let trap = #"trap 'if [ "$emitted" != 1 ]; then printf "{}"; fi' EXIT"#
+    func test_kindCapture_precedesTrap_expectedPortCapture_followsTrap_andBothPrecedeResolution() throws {
         XCTAssertEqual(Array(executableLines.prefix(8)), [
-            "exec 2>/dev/null", "emitted=0", trap,
-            #"expected_port="$1""#,
+            "exec 2>/dev/null", "emitted=0",
             #"helper_kind="$2""#,
+            trap,
+            #"expected_port="$1""#,
             #"if [ -z "$expected_port" ]; then"#, "exit 0", "fi",
         ])
+        let kindRange = try XCTUnwrap(body.range(of: #"helper_kind="$2""#))
+        let trapRange = try XCTUnwrap(body.range(of: trap))
+        let portRange = try XCTUnwrap(body.range(of: #"expected_port="$1""#))
+        XCTAssertLessThan(kindRange.lowerBound, trapRange.lowerBound,
+                          "the kind is known before the trap can fire, so a signal cannot make momonga print {}")
+        XCTAssertLessThan(trapRange.lowerBound, portRange.lowerBound)
         let resolutionRange = try XCTUnwrap(body.range(of: dispatch))
         for capture in [#"expected_port="$1""#, #"helper_kind="$2""#] {
             let captureRange = try XCTUnwrap(body.range(of: capture))
@@ -96,6 +105,9 @@ final class MCPHeadersHelperScriptTests: XCTestCase {
     func test_positionalParameter_readOnlyOnce() {
         let executable = executableLines.joined(separator: "\n")
         XCTAssertEqual(executable.components(separatedBy: "$1").count - 1, 1, "only the expected_port capture reads $1")
+        XCTAssertEqual(executable.components(separatedBy: "$2").count - 1, 1, "only the helper_kind capture reads $2")
+        XCTAssertEqual(executableLines.filter { $0.contains("$1") }, [#"expected_port="$1""#])
+        XCTAssertEqual(executableLines.filter { $0.contains("$2") }, [#"helper_kind="$2""#])
     }
 
     func test_afterResolution_portComparison_thenPrintfFlagExit() throws {
@@ -160,12 +172,19 @@ final class MCPHeadersHelperScriptTests: XCTestCase {
         XCTAssertLessThan(verification, tokenPrintf, "the token is printed only after the momonga proof is verified")
     }
 
-    func test_everyExit_isExitZero() throws {
+    func test_everyExit_isExitZero_exceptTheTrapsMomongaExit1() throws {
         let regex = try NSRegularExpression(pattern: #"\bexit\b(?! 0\b)"#)
         for line in executableLines where !line.hasPrefix("trap ") {
             let range = NSRange(line.startIndex..., in: line)
             XCTAssertNil(regex.firstMatch(in: line, range: range), "non-zero/bare exit in: \(line)")
         }
+        let executable = executableLines.joined(separator: "\n")
+        XCTAssertEqual(executable.components(separatedBy: "exit 1").count - 1, 1, "exactly one exit 1 in the script")
+        let trapLines = executableLines.filter { $0.hasPrefix("trap ") }
+        XCTAssertEqual(trapLines, [trap])
+        XCTAssertTrue(trap.contains(#"if [ "$helper_kind" = momonga ]; then exit 1; fi"#),
+                      "the only exit 1 is inside the trap, conditioned on helper_kind = momonga")
+        XCTAssertEqual(trap.components(separatedBy: "exit").count - 1, 1, "the trap has no other exit")
     }
 
     // MARK: - install / remove
