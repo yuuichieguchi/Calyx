@@ -105,10 +105,12 @@ final class PaneCardView: NSView {
             layer.cornerRadius = 0
             layer.masksToBounds = false
             layer.borderWidth = 0
+            layer.backgroundColor = nil
         case .cards:
             layer.cornerRadius = style.cornerRadius
             layer.masksToBounds = true
             layer.borderWidth = 1
+            layer.backgroundColor = palette.fill.cgColor
         }
         layer.borderColor = palette.border.cgColor
     }

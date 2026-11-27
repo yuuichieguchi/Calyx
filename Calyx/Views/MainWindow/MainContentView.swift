@@ -561,6 +561,11 @@ private struct ContentCardModifier: ViewModifier {
         if let insets {
             content
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .background {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color(nsColor: palette.fill))
+                        .allowsHitTesting(false)
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)

@@ -41,4 +41,17 @@ final class PaneCardPaletteTests: XCTestCase {
             PaneCardPalette.make(themeColor: ThemeColorPreset.original.color, terminalForeground: .white)
         )
     }
+
+    func test_make_fillDerivesFromThemeColor() {
+        let navy = NSColor(hue: 0.62, saturation: 0.8, brightness: 0.12, alpha: 1)
+        let palette = PaneCardPalette.make(themeColor: navy, terminalForeground: .white)
+        XCTAssertEqual(palette.fill, GlassTheme.cardFill(for: navy))
+    }
+
+    func test_equality_includesFill() {
+        let border = GlassTheme.cardBorder(for: .black)
+        let first = PaneCardPalette(border: border, fill: GlassTheme.cardFill(for: .black), title: .white, icon: .white)
+        let second = PaneCardPalette(border: border, fill: GlassTheme.cardFill(for: .white), title: .white, icon: .white)
+        XCTAssertNotEqual(first, second)
+    }
 }
