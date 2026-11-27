@@ -7,7 +7,7 @@
 // extension file under ~/.pi/agent/extensions) across the tools Calyx
 // supports, together with the hook scripts that wiring runs:
 // calyx-agent-hook and calyx-approval-hook (shared by Claude Code, Codex
-// and Grok) and calyx-ipc-wake-hook (Claude Code alone). `install()` and
+// and Grok) and calyx-ipc-wake-hook (Claude Code and MomongaCode). `install()` and
 // `resyncInstalled()` write the scripts and the wiring; `remove()`
 // removes only each tool's wiring and leaves the scripts in place.
 // Results are collected independently so one tool's failure does not
@@ -28,6 +28,7 @@ struct AgentHooksResult: Sendable {
     /// only: `PiExtensionManager`'s extension file is the entire
     /// integration, and `IPCConfigResult` has no pi counterpart.
     let pi: ConfigStatus
+    let momonga: ConfigStatus
 
     /// Every axis paired with the label rendered for it, in print order.
     /// `anySucceeded` and `issueMessages` both derive from this, and so
@@ -41,6 +42,7 @@ struct AgentHooksResult: Sendable {
             ("OpenCode plugin", openCode),
             ("Grok hooks", grok),
             ("pi extension", pi),
+            ("MomongaCode hooks", momonga),
         ]
     }
 
@@ -89,10 +91,10 @@ struct AgentHooksCoordinator: Sendable {
     /// through the shared shell scripts.
     ///
     /// `calyx-ipc-wake-hook` is not one of the scripts written up front:
-    /// Claude Code's leg writes it, after its own guard passed (see
-    /// `writeClaudeCodeHooks`), so a machine without Claude Code never
-    /// gets that file, and a failure to write it is Claude Code's
-    /// `.failed` status alone.
+    /// Claude Code's and MomongaCode's legs write it, after their own
+    /// guard passed (see `writeClaudeCodeHooks`, `writeMomongaHooks`), so
+    /// a machine with neither never gets that file, and a failure to
+    /// write it is that leg's `.failed` status alone.
     static func install() -> AgentHooksResult {
         let scriptPath: String
         let approvalScriptPath: String
@@ -105,7 +107,8 @@ struct AgentHooksCoordinator: Sendable {
                 codex: scriptFailureStatus(error, directory: AgentToolPaths.codexConfigDirectory),
                 openCode: installOpenCode(),
                 grok: scriptFailureStatus(error, directory: AgentToolPaths.grokConfigDirectory),
-                pi: installPi()
+                pi: installPi(),
+                momonga: scriptFailureStatus(error, directory: AgentToolPaths.momongaConfigDirectory)
             )
         }
 
@@ -114,7 +117,8 @@ struct AgentHooksCoordinator: Sendable {
             codex: installCodex(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
             openCode: installOpenCode(),
             grok: installGrok(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
-            pi: installPi()
+            pi: installPi(),
+            momonga: installMomonga(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath)
         )
     }
 
@@ -128,7 +132,8 @@ struct AgentHooksCoordinator: Sendable {
             codex: removeCodex(),
             openCode: removeOpenCode(),
             grok: removeGrok(),
-            pi: removePi()
+            pi: removePi(),
+            momonga: removeMomonga()
         )
     }
 
@@ -150,8 +155,8 @@ struct AgentHooksCoordinator: Sendable {
     /// `calyx-agent-hook`/`calyx-approval-hook` scripts at all -- a user
     /// who has never opted into IPC for any tool must never get hook
     /// files written to disk on their behalf just from this running.
-    /// `calyx-ipc-wake-hook` is written by Claude Code's leg only, and
-    /// only when that leg is not skipped: a resync where only another
+    /// `calyx-ipc-wake-hook` is written by the Claude Code and
+    /// MomongaCode legs only, and only when that leg is not skipped: a resync where only another
     /// tool has Calyx's hooks never writes it.
     static func resyncInstalled() -> AgentHooksResult {
         let claudeInstalled = ClaudeHooksConfigManager.areHooksInstalled()
@@ -159,11 +164,13 @@ struct AgentHooksCoordinator: Sendable {
         let openCodeInstalled = OpenCodePluginManager.isInstalled()
         let grokInstalled = GrokHooksConfigManager.areHooksInstalled()
         let piInstalled = PiExtensionManager.isInstalled()
+        let momongaInstalled = MomongaHooksConfigManager.areHooksInstalled()
 
-        guard claudeInstalled || codexInstalled || openCodeInstalled || grokInstalled || piInstalled else {
+        guard claudeInstalled || codexInstalled || openCodeInstalled || grokInstalled || piInstalled
+            || momongaInstalled else {
             let skipped = ConfigStatus.skipped(reason: "not installed")
             return AgentHooksResult(
-                claudeCode: skipped, codex: skipped, openCode: skipped, grok: skipped, pi: skipped
+                claudeCode: skipped, codex: skipped, openCode: skipped, grok: skipped, pi: skipped, momonga: skipped
             )
         }
 
@@ -178,7 +185,8 @@ struct AgentHooksCoordinator: Sendable {
                 codex: resyncScriptFailureStatus(error, alreadyInstalled: codexInstalled),
                 openCode: resyncOpenCode(alreadyInstalled: openCodeInstalled),
                 grok: resyncScriptFailureStatus(error, alreadyInstalled: grokInstalled),
-                pi: resyncPi(alreadyInstalled: piInstalled)
+                pi: resyncPi(alreadyInstalled: piInstalled),
+                momonga: resyncScriptFailureStatus(error, alreadyInstalled: momongaInstalled)
             )
         }
 
@@ -193,7 +201,10 @@ struct AgentHooksCoordinator: Sendable {
             grok: resyncGrok(
                 alreadyInstalled: grokInstalled, scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
             ),
-            pi: resyncPi(alreadyInstalled: piInstalled)
+            pi: resyncPi(alreadyInstalled: piInstalled),
+            momonga: resyncMomonga(
+                alreadyInstalled: momongaInstalled, scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
+            )
         )
     }
 
@@ -402,6 +413,42 @@ struct AgentHooksCoordinator: Sendable {
         }
         return captureStatus {
             _ = try PiExtensionManager.install()
+        }
+    }
+
+    private static func installMomonga(scriptPath: String, approvalScriptPath: String) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.momongaConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try writeMomongaHooks(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath)
+        }
+    }
+
+    private static func writeMomongaHooks(scriptPath: String, approvalScriptPath: String) throws {
+        let wakeScriptPath = try IPCWakeHookScript.install(toDirectory: AgentHookScript.defaultInstallDirectory)
+        try MomongaHooksConfigManager.installHooks(
+            scriptPath: scriptPath, approvalScriptPath: approvalScriptPath, wakeScriptPath: wakeScriptPath
+        )
+    }
+
+    private static func removeMomonga() -> ConfigStatus {
+        guard MomongaHooksConfigManager.areHooksInstalled() else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try MomongaHooksConfigManager.removeHooks()
+        }
+    }
+
+    private static func resyncMomonga(
+        alreadyInstalled: Bool, scriptPath: String, approvalScriptPath: String
+    ) -> ConfigStatus {
+        guard alreadyInstalled else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try writeMomongaHooks(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath)
         }
     }
 

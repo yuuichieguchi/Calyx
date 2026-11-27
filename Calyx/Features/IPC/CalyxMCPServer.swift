@@ -115,6 +115,8 @@ final class CalyxMCPServer {
     /// of a Claude Code pane (see `routeIPCWake`).
     private static let ipcWakePath = "/ipc-wake"
 
+    private static let livenessPath = "/liveness"
+
     /// The paths whose `POST` gets `dispatchRoute`'s connection-drop
     /// watch: the two routes that hold a request open as a long-poll.
     private static let connectionDropWatchedPaths: Set<String> = [approvalRequestPath, ipcWakePath]
@@ -413,9 +415,26 @@ final class CalyxMCPServer {
             return await routeCalyxMCPDelete(request: request)
         case ("POST", HTTPParser.usageMetricsPath):
             return await routeUsageMetrics(request: request)
+        case ("GET", Self.livenessPath):
+            return routeLiveness(request: request)
         default:
             return HTTPParser.response(statusCode: 404, body: nil)
         }
+    }
+
+    private func routeLiveness(request: HTTPRequest) -> HTTPResponse {
+        guard let nonce = header(named: LivenessProof.nonceHeader, in: request.headers),
+              Self.isCanonicalNonce(nonce)
+        else {
+            return HTTPParser.response(statusCode: 400, body: nil)
+        }
+        guard wakeProofKeyPublished else {
+            return HTTPParser.response(statusCode: 204, body: nil)
+        }
+        let proof = wakeProofKey.proof(over: LivenessProof.message(nonce: nonce))
+        return HTTPParser.response(
+            statusCode: 200, body: Data(proof.utf8), contentType: "text/plain; charset=utf-8"
+        )
     }
 
     // MARK: - Usage Metrics
@@ -662,7 +681,8 @@ final class CalyxMCPServer {
         // with a `.working` (not yet `.idle`) dot for as long as the
         // turn continues after the CLI resolved it some other way --
         // only settling to `.idle` clears it here.
-        if event.hookEventName == "Stop", agentRegistry.entries[surfaceID]?.state == .idle {
+        if AgentStateResolver.turnEndEventNames.contains(event.hookEventName), ApprovalHookEvent.expiresPendingOnStop(kind: kind),
+           agentRegistry.entries[surfaceID]?.state == .idle {
             approvalInbox.expireForSurface(surfaceID)
         }
         // Record the agent's self-reported session ID (when
@@ -831,7 +851,7 @@ final class CalyxMCPServer {
         }
 
         guard kind == AgentEntry.claudeCodeKind || kind == AgentEntry.codexKind
-            || kind == AgentEntry.grokKind || kind == AgentEntry.piKind else {
+            || kind == AgentEntry.grokKind || kind == AgentEntry.piKind || kind == AgentEntry.momongaKind else {
             return .status(200)
         }
 
@@ -908,8 +928,8 @@ final class CalyxMCPServer {
     /// identity comes from its headers alone.
     ///
     /// Guard order: bearer auth (401) -> `resolveSurfaceID` (400) -> an
-    /// `X-Calyx-Agent-Kind` other than claude-code short-circuits to 204
-    /// (this route serves Claude Code panes only; `agentKind(from:)`
+    /// `X-Calyx-Agent-Kind` other than claude-code or momonga short-circuits
+    /// to 204 (this route serves Claude Code and MomongaCode panes only; `agentKind(from:)`
     /// reads an absent header as claude-code) ->
     /// `ipcWakeCoordinator.isEnabled` (the single reader of the setting)
     /// being false short-circuits to 204 the same way ->
@@ -958,7 +978,8 @@ final class CalyxMCPServer {
             return HTTPParser.response(statusCode: 400, body: nil)
         }
 
-        guard agentKind(from: request.headers) == AgentEntry.claudeCodeKind else {
+        let wakeKind = agentKind(from: request.headers)
+        guard wakeKind == AgentEntry.claudeCodeKind || wakeKind == AgentEntry.momongaKind else {
             return HTTPParser.response(statusCode: 204, body: nil)
         }
 
@@ -1159,7 +1180,7 @@ final class CalyxMCPServer {
     }
 
     /// Whether `value` is an uppercase canonical UUID, the only nonce
-    /// shape the wake and approval routes accept.
+    /// shape the wake, approval and liveness routes accept.
     private static func isCanonicalNonce(_ value: String) -> Bool {
         UUID(uuidString: value)?.uuidString == value
     }

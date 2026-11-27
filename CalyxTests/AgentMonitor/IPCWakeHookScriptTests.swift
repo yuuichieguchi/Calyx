@@ -89,6 +89,26 @@ final class IPCWakeHookScriptTests: XCTestCase {
         executableLines.joined(separator: "\n")
     }
 
+    private func executableLines(ofKindPathResolvedWith resolution: String) -> [String] {
+        IPCWakeHookScript.scriptBody
+            .replacingOccurrences(of: AgentEndpointFile.shellResolution(kindVariable: "kind"), with: resolution)
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
+    private var processLivenessPathLines: [String] {
+        executableLines(ofKindPathResolvedWith: AgentEndpointFile.shellResolution)
+    }
+
+    private var challengePathLines: [String] {
+        executableLines(ofKindPathResolvedWith: AgentEndpointFile.shellChallengeResolution)
+    }
+
+    private var livenessGrep: String {
+        #"if ! printf '%s\n' "$liveness_proof" | LC_ALL=C grep -Eqx '[0-9a-f]{64}'; then"#
+    }
+
     private func occurrences(of needle: String, in haystack: String) -> Int {
         haystack.components(separatedBy: needle).count - 1
     }
@@ -339,9 +359,12 @@ final class IPCWakeHookScriptTests: XCTestCase {
     }
 
     func test_scriptBody_everyGrepLineIsLCAllCGrepEqx() {
-        let grepLines = executableLines.filter { $0.contains("grep") }
-        XCTAssertEqual(grepLines.count, 2, "two grep checks: the note shape and the 64-hex result. Got: \(grepLines)")
-        for line in grepLines {
+        let processGreps = processLivenessPathLines.filter { $0.contains("grep") }
+        XCTAssertEqual(processGreps.count, 2, "two grep checks: the note shape and the 64-hex result. Got: \(processGreps)")
+        let challengeGreps = challengePathLines.filter { $0.contains("grep") }
+        XCTAssertEqual(challengeGreps, [livenessGrep] + processGreps,
+                       "the momonga path adds only the liveness proof's 64-hex check, before the script's own two")
+        for line in executableLines where line.contains("grep") {
             XCTAssertTrue(line.contains("LC_ALL=C grep -Eqx '"), "every grep runs as `LC_ALL=C grep -Eqx '...'`: \(line)")
         }
     }
@@ -364,8 +387,10 @@ final class IPCWakeHookScriptTests: XCTestCase {
                               "a block may only be handed to the builtin printf: \(line)")
             }
         }
-        XCTAssertEqual(executableLines.filter { $0.contains("$proof_inner") }.count, 2)
-        XCTAssertEqual(executableLines.filter { $0.contains("$proof_outer") }.count, 2)
+        for (lines, expected) in [(processLivenessPathLines, 2), (challengePathLines, 4)] {
+            XCTAssertEqual(lines.filter { $0.contains("$proof_inner") }.count, expected)
+            XCTAssertEqual(lines.filter { $0.contains("$proof_outer") }.count, expected)
+        }
     }
 
     func test_scriptBody_readsTheTwoBlocksWithSed() {
@@ -434,6 +459,30 @@ final class IPCWakeHookScriptTests: XCTestCase {
     // MARK: - String invariants: order
 
     func test_scriptBody_runsItsStepsInTheSpeccedOrder() throws {
+        try assertSpeccedOrder(of: processLivenessPathLines)
+        let lines = challengePathLines
+        let challengeStart = try XCTUnwrap(lines.firstIndex(of: "{"))
+        let challengeEnd = try XCTUnwrap(lines.firstIndex(of: "} 2>/dev/null"))
+        XCTAssertEqual(Array(lines[challengeStart...challengeEnd]),
+                       AgentEndpointFile.shellChallengeResolution.components(separatedBy: "\n")
+                           .map { $0.trimmingCharacters(in: .whitespaces) }
+                           .filter { !$0.isEmpty && !$0.hasPrefix("#") })
+        XCTAssertTrue(lines[challengeStart...challengeEnd].contains(#""http://127.0.0.1:$port/liveness" < /dev/null) || exit 0"#),
+                      "the challenge curl reads /dev/null, so stdin is left whole for cat")
+        XCTAssertFalse(lines[challengeStart...challengeEnd].contains { $0.range(of: #"(^|[\s|;(])(cat|read)(\s|$)"#, options: .regularExpression) != nil },
+                       "the challenge never reads stdin")
+        let firstTrap = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("trap ") })
+        XCTAssertLessThan(challengeEnd, firstTrap, "the challenge ends before any trap or temp file exists")
+        var withoutChallenge = lines
+        withoutChallenge.removeSubrange(challengeStart...challengeEnd)
+        try assertSpeccedOrder(of: withoutChallenge)
+    }
+
+    private func assertSpeccedOrder(of lines: [String]) throws {
+        func firstIndex(of description: String, from start: Int = 0, where predicate: (String) -> Bool) throws -> Int {
+            let found = start <= lines.count ? lines[start...].firstIndex(where: predicate) : nil
+            return try XCTUnwrap(found, "the script must have an executable line that is \(description)")
+        }
         let exec = try firstIndex(of: "the exec line") { $0 == "exec 3>&2 2>/dev/null" }
         let blockRead = try firstIndex(of: "the inner block read") { $0.hasPrefix("proof_inner=$(sed") }
         let responseFileInit = try firstIndex(of: "`response_file=`") { $0 == "response_file=" }
@@ -461,8 +510,6 @@ final class IPCWakeHookScriptTests: XCTestCase {
         for (name, index) in [("response_file=", responseFileInit), ("signalled=0", signalledInit), ("curl_pid=", curlPIDInit)] {
             XCTAssertLessThan(blockRead, index, "the blocks are read before \(name)")
         }
-        // Spec C.3 (G4) / J14: `response_file=` precedes the EXIT trap, and
-        // AgentHookLongPoll.setup (signalled=0, curl_pid=, TERM trap) follows it.
         XCTAssertEqual(firstTrap, exitTrap, "the EXIT trap is the first trap")
         let initOrder: [(String, Int)] = [
             ("response_file=", responseFileInit), ("EXIT trap", exitTrap), ("signalled=0", signalledInit),
@@ -480,7 +527,7 @@ final class IPCWakeHookScriptTests: XCTestCase {
         for (earlier, later) in zip(ordered, ordered.dropFirst()) {
             XCTAssertLessThan(earlier.1, later.1, "\(earlier.0) must come before \(later.0)")
         }
-        XCTAssertEqual(executableLines[firstRead], #"if [ "$(sed -n '$=' "$response_file")" != 2 ]; then"#,
+        XCTAssertEqual(lines[firstRead], #"if [ "$(sed -n '$=' "$response_file")" != 2 ]; then"#,
                        "the first read of the response is the exact two-line check")
     }
 

@@ -93,4 +93,8 @@ enum ApprovalHookEvent {
         guard kind == AgentEntry.grokKind else { return true }
         return permissionMode == grokBypassPermissionsMode
     }
+
+    static func expiresPendingOnStop(kind: String) -> Bool {
+        kind != AgentEntry.momongaKind
+    }
 }

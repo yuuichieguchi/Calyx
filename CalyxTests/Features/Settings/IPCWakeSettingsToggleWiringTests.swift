@@ -44,7 +44,7 @@ import XCTest
 final class IPCWakeSettingsToggleWiringTests: XCTestCase {
 
     private let settingsSuiteName = "com.calyx.tests.IPCWakeSettingsToggleWiringTests"
-    private let rowLabel = "Wake Claude Code on IPC messages"
+    private let rowLabel = "Wake Claude Code and MomongaCode on IPC messages"
     private let handlerSelectorName = "ipcWakeDidChange:"
 
     private var standardDefaultsTripwire: StandardDefaultsTripwire!

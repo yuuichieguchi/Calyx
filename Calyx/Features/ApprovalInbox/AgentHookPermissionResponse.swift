@@ -99,7 +99,8 @@
 //
 // FAIL-SAFE CONTRACT: `body(kind:decision:)` returns `nil` for any
 // `kind` other than `AgentEntry.claudeCodeKind` / `AgentEntry.codexKind`
-// / `AgentEntry.grokKind` / `AgentEntry.piKind`. Calyx must never inject
+// / `AgentEntry.grokKind` / `AgentEntry.piKind` / `AgentEntry.momongaKind`
+// (which answers in codex's vocabulary). Calyx must never inject
 // a permission decision into a CLI hook protocol it doesn't recognize --
 // guessing at an unknown CLI's own stdout shape risks either silently
 // authorizing a dangerous action or corrupting that CLI's own parsing of
@@ -116,7 +117,7 @@ enum AgentHookPermissionResponse {
 
     /// Whether `kind`'s own CLI keeps its own confirmation prompt to fall
     /// back to when Calyx answers its PermissionRequest hook with no
-    /// decision at all (a `nil` body): true for claude-code/codex, which
+    /// decision at all (a `nil` body): true for claude-code/codex/momonga, which
     /// treat an absent hook response as "let my own prompt decide" --
     /// see this file's own header. False for grok/pi, which have no such
     /// fallback (Calyx's gate is the only approval mechanism either ever
@@ -132,7 +133,7 @@ enum AgentHookPermissionResponse {
     /// Calyx can decide a dismissed request only for a CLI that keeps its
     /// own prompt to hand it back to.
     static func cliKeepsOwnPrompt(kind: String) -> Bool {
-        kind == AgentEntry.claudeCodeKind || kind == AgentEntry.codexKind
+        kind == AgentEntry.claudeCodeKind || kind == AgentEntry.codexKind || kind == AgentEntry.momongaKind
     }
 
     /// claude-code's own `.denied(.userRejected)` message -- VERBATIM
@@ -183,12 +184,12 @@ enum AgentHookPermissionResponse {
     /// Builds the JSON body for a CLI agent's approval-gate hook stdout,
     /// dispatching on `kind` alone to the one function that knows that
     /// kind's own vocabulary. `nil` for any `kind` other than
-    /// `claude-code`/`codex`/`grok`/`pi` -- see this file's own header.
+    /// `claude-code`/`codex`/`grok`/`pi`/`momonga` -- see this file's own header.
     static func body(kind: String, decision: ApprovalDecision) -> Data? {
         switch kind {
         case AgentEntry.claudeCodeKind:
             return claudeCodeBody(for: decision)
-        case AgentEntry.codexKind:
+        case AgentEntry.codexKind, AgentEntry.momongaKind:
             return codexBody(for: decision)
         case AgentEntry.grokKind, AgentEntry.piKind:
             return flatBody(for: decision, kind: kind)
@@ -206,7 +207,7 @@ enum AgentHookPermissionResponse {
                 "decision": decision,
             ],
         ]
-        return try? JSONSerialization.data(withJSONObject: object)
+        return try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
     }
 
     /// claude-code's own full vocabulary -- see this file's own header.

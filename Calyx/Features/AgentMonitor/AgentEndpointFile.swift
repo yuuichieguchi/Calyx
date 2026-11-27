@@ -158,7 +158,9 @@ enum AgentEndpointFile {
     /// 4's `calyx-mcp-headers`) can reuse it. Runs `set --`, which
     /// clobbers the positional parameters: read `$1` before it.
     /// Interpolated by `AgentHookScriptPrologue.body`.
-    static let shellResolution: String = """
+    static let shellResolution: String = shellEndpointRead + "\n\n" + shellProcessLiveness
+
+    static let shellEndpointRead: String = """
     # CALYX_ENDPOINT_FILE is injected by GhosttySurfaceController alongside
     # CALYX_SURFACE_ID, scoped to wherever this Calyx process actually
     # wrote agent-endpoint.json (a --calyx-path-root scratch directory
@@ -176,7 +178,9 @@ enum AgentEndpointFile {
     if [ -z "$port" ] || [ -z "$token" ]; then
         exit 0
     fi
+    """
 
+    static let shellProcessLiveness: String = """
     # Liveness check (spec Feature C, G1): send the token only to the
     # Calyx process that wrote this file. `kill -0` fails for a dead pid
     # and for another user's pid (EPERM); the start time rules out a
@@ -197,6 +201,35 @@ enum AgentEndpointFile {
         exit 0
     fi
     """
+
+    static let shellChallengeResolution: String = """
+    {
+    \(shellEndpointRead)
+
+    \(AgentHookProof.readBlocks)
+    \(AgentHookProof.nonce)
+    liveness_proof=$(curl -s -m 2 --fail \\
+        -H "\(LivenessProof.nonceHeader): $nonce" \\
+        "http://127.0.0.1:$port/liveness" < /dev/null) || exit 0
+    if ! printf '%s\\n' "$liveness_proof" | LC_ALL=C grep -Eqx '[0-9a-f]{64}'; then
+        exit 0
+    fi
+    \(AgentHookProof.computedHMAC(messageLines: [#"printf 'liveness\n%s' "$nonce""#]))
+    if [ "$computed" != "$liveness_proof" ]; then
+        exit 0
+    fi
+    } 2>/dev/null
+    """
+
+    static func shellResolution(kindVariable: String) -> String {
+        """
+        if [ "$\(kindVariable)" = "\(AgentEntry.momongaKind)" ]; then
+        \(shellChallengeResolution)
+        else
+        \(shellResolution)
+        fi
+        """
+    }
 
     /// Reads and decodes `agent-endpoint.json` from `directory`, without
     /// taking `ConfigFileUtils`'s exclusive lock -- a stale-by-one-write

@@ -363,7 +363,7 @@ final class CalyxMCPServerIPCWakeTests: XCTestCase {
         registry.bindSurface(surface, toPeer: peer)
         try await deliverInStore(from: sender, to: peer)
 
-        for kind in ["codex", "grok", "opencode"] {
+        for kind in ["codex", "grok", "opencode", "hermes", "pi", "Momonga", "momonga-code"] {
             let clock = ContinuousClock()
             let start = clock.now
             let response = await server.route(
@@ -393,6 +393,23 @@ final class CalyxMCPServerIPCWakeTests: XCTestCase {
 
         XCTAssertEqual(response.statusCode, 200)
         XCTAssertEqual(response.body, expectedBody(peer: peer, new: 1, senders: 1, unread: 1))
+    }
+
+    func test_route_momongaKindHeader_isServedLikeClaudeCode() async throws {
+        let sender = await registerPeerInStore("sender")
+        let peer = await registerPeerInStore("recipient")
+        let surface = UUID()
+        registry.bindSurface(surface, toPeer: peer)
+        try await deliverInStore(from: sender, to: peer)
+
+        let response = await server.route(
+            request: wakeRequest(token: testToken, surfaceIDHeader: surface.uuidString, kindHeader: "momonga")
+        )
+
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertEqual(response.body, expectedBody(peer: peer, new: 1, senders: 1, unread: 1))
+        let flagsAfter = await flags(peer)
+        XCTAssertEqual(flagsAfter, [true])
     }
 
     // MARK: - Setting off

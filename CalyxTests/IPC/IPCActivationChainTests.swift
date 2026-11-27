@@ -50,14 +50,16 @@ private func makeDeactivationReport() -> IPCDeactivationReport {
             codex: .skipped(reason: "test"),
             openCode: .skipped(reason: "test"),
             hermes: .skipped(reason: "test"),
-            grok: .skipped(reason: "test")
+            grok: .skipped(reason: "test"),
+            momonga: .skipped(reason: "test")
         ),
         hooks: AgentHooksResult(
             claudeCode: .skipped(reason: "test"),
             codex: .skipped(reason: "test"),
             openCode: .skipped(reason: "test"),
             grok: .skipped(reason: "test"),
-            pi: .skipped(reason: "test")
+            pi: .skipped(reason: "test"),
+            momonga: .skipped(reason: "test")
         )
     )
 }

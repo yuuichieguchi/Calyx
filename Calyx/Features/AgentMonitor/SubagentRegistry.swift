@@ -142,7 +142,7 @@ final class SubagentRegistry {
         if let newState = AgentStateResolver.resultingState(for: event) {
             child.state = newState
         }
-        if event.hookEventName == "PreToolUse" || event.hookEventName == "PostToolUse",
+        if AgentStateResolver.toolProgressEventNames.contains(event.hookEventName),
            let toolName = event.toolName {
             child.lastToolName = toolName
             child.lastToolSummary = event.toolSummary

@@ -137,9 +137,9 @@ final class AgentEventGrokDecodeTests: XCTestCase {
                           to: "PostToolUse", "post_tool_use maps to PostToolUse")
     }
 
-    func test_decode_grokPostToolUseFailure_mapsToPostToolUse() throws {
+    func test_decode_grokPostToolUseFailure_mapsToPostToolUseFailure() throws {
         try assertMapping(#"{"hookEventName":"post_tool_use_failure","sessionId":"s1","toolName":"read_file"}"#,
-                          to: "PostToolUse",
+                          to: "PostToolUseFailure",
                           "A failed tool call still means the turn is running, so post_tool_use_failure " +
                           "settles the row the same way post_tool_use does")
     }
@@ -149,18 +149,18 @@ final class AgentEventGrokDecodeTests: XCTestCase {
                           to: "SessionEnd", "session_end maps to SessionEnd")
     }
 
-    func test_decode_grokStopFailure_mapsToStop() throws {
+    func test_decode_grokStopFailure_mapsToStopFailure() throws {
         try assertMapping(#"{"hookEventName":"stop_failure","sessionId":"s1","error":"rate_limit"}"#,
-                          to: "Stop",
+                          to: "StopFailure",
                           "stop_failure runs instead of stop when a turn ends on an API error: the turn " +
                           "is over, so the row settles to idle")
     }
 
-    func test_decode_grokStopCancelled_mapsToStop() throws {
+    func test_decode_grokStopCancelled_mapsToStopCancelled() throws {
         try assertMapping("""
         {"hookEventName":"stop_cancelled","sessionId":"s1","reason":"permission_rejected","cancelledBy":"user"}
         """,
-                          to: "Stop",
+                          to: "StopCancelled",
                           "stop_cancelled runs instead of stop when a turn is interrupted or its " +
                           "permission prompt is declined, and must release a blocked row back to idle")
     }

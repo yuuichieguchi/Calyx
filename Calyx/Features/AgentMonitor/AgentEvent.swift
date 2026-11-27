@@ -94,6 +94,7 @@ extension AgentEntry {
         case Self.grokKind: return "Grok"
         // pi's product name is lowercase.
         case Self.piKind: return "pi"
+        case Self.momongaKind: return "MomongaCode"
         default: return kind
         }
     }
@@ -122,6 +123,7 @@ extension AgentEntry {
     /// that value lives in a TypeScript string embedded in a Swift string
     /// constant, so it cannot reference this constant directly.
     static let piKind = "pi"
+    static let momongaKind = "momonga"
 }
 
 // MARK: - AgentEvent
@@ -360,16 +362,17 @@ struct AgentEvent: Sendable, Equatable {
             return "UserPromptSubmit"
         case "pre_tool_use":
             return "PreToolUse"
-        case "post_tool_use", "post_tool_use_failure":
-            // A failed tool call still means the turn is running.
+        case "post_tool_use":
             return "PostToolUse"
+        case "post_tool_use_failure":
+            return "PostToolUseFailure"
         case "stop":
             guard let reason = object["reason"] as? String else { return "Stop" }
             return reason == grokTurnEndReason ? "Stop" : rawEventName
-        case "stop_failure", "stop_cancelled":
-            // Either runs instead of `stop` when a turn ends on an API
-            // error or without completing: the turn is over either way.
-            return "Stop"
+        case "stop_failure":
+            return "StopFailure"
+        case "stop_cancelled":
+            return "StopCancelled"
         case "session_end":
             return "SessionEnd"
         case "subagent_start":

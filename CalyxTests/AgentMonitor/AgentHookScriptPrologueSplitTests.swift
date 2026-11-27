@@ -36,8 +36,56 @@ final class AgentHookScriptPrologueSplitTests: XCTestCase {
         XCTAssertFalse(AgentEndpointFile.shellResolution.isEmpty)
         XCTAssertEqual(
             AgentHookScriptPrologue.body,
-            AgentHookScriptPrologue.guards + "\n\n" + AgentEndpointFile.shellResolution
+            AgentHookScriptPrologue.guards + "\n\n" + AgentEndpointFile.shellResolution(kindVariable: "kind")
         )
+    }
+
+    func test_kindDispatch_runsTheChallengeForMomonga_andShellResolutionByteForByteOtherwise() {
+        XCTAssertFalse(AgentEndpointFile.shellChallengeResolution.isEmpty)
+        for kindVariable in ["kind", "helper_kind"] {
+            XCTAssertEqual(
+                AgentEndpointFile.shellResolution(kindVariable: kindVariable),
+                "if [ \"$\(kindVariable)\" = \"momonga\" ]; then\n"
+                    + AgentEndpointFile.shellChallengeResolution
+                    + "\nelse\n"
+                    + AgentEndpointFile.shellResolution
+                    + "\nfi"
+            )
+        }
+    }
+
+    func test_shellChallengeResolution_writesNothingToStdout_sendsNoToken_andEndsOnlyThroughExit0() {
+        let lines = executableLines(of: AgentEndpointFile.shellChallengeResolution)
+        XCTAssertEqual(lines.first, "{")
+        XCTAssertEqual(lines.last, "} 2>/dev/null")
+        XCTAssertEqual(lines.filter { $0.contains("curl") }, [#"liveness_proof=$(curl -s -m 2 --fail \"#])
+        XCTAssertTrue(lines.contains(#""http://127.0.0.1:$port/liveness" < /dev/null) || exit 0"#),
+                      "the challenge curl never reads the hook's stdin")
+        XCTAssertEqual(lines.filter { $0.contains("$token") }, [
+            #"if [ -z "$port" ] || [ -z "$token" ]; then"#,
+        ], "the token is read and checked, never sent")
+        for forbidden in ["echo", "trap", "mktemp", ">&1"] {
+            XCTAssertEqual(lines.filter { $0.contains(forbidden) }, [String](), forbidden)
+        }
+        XCTAssertEqual(lines.filter { $0.range(of: #"(^|[\s|;(])(cat|read)(\s|$)"#, options: .regularExpression) != nil },
+                       [String](), "the challenge never reads stdin")
+        XCTAssertEqual(lines.filter { $0.contains("printf") && !$0.contains("|") }, [#"printf 'liveness\n%s' "$nonce""#])
+        let computedStart = lines.firstIndex(of: "computed=$(")
+        let computedEnd = lines.lastIndex(of: ")")
+        let unpiped = lines.firstIndex(of: #"printf 'liveness\n%s' "$nonce""#)
+        XCTAssertNotNil(computedStart)
+        XCTAssertNotNil(unpiped)
+        if let computedStart, let computedEnd, let unpiped {
+            XCTAssertLessThan(computedStart, unpiped)
+            XCTAssertLessThan(unpiped, computedEnd)
+            XCTAssertEqual(lines[computedEnd - 1], "} | openssl dgst -sha256 -binary | xxd -p -c 64",
+                           "the liveness message only feeds the HMAC captured in computed")
+        }
+        XCTAssertEqual(Array(lines.suffix(4)), [#"if [ "$computed" != "$liveness_proof" ]; then"#, "exit 0", "fi", "} 2>/dev/null"])
+        let exits = lines.filter { $0 == "exit" || $0.hasPrefix("exit ") || $0.contains(" exit ") || $0.contains("|| exit") }
+        XCTAssertFalse(exits.isEmpty)
+        XCTAssertEqual(exits.filter { $0 != "exit 0" && !$0.hasSuffix("|| exit 0") }, [String]())
+        XCTAssertEqual(lines.filter { $0.contains("$1") || $0.contains("${1") || $0.hasPrefix("set --") }, [String]())
     }
 
     func test_guards_executableLinesAreTheFourGuardsOnly() {

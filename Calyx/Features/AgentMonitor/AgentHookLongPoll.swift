@@ -93,4 +93,19 @@ enum AgentHookProof {
         exit 0
     fi
     """#
+
+    static func computedHMAC(messageLines: [String]) -> String {
+        let message = messageLines.map { "            " + $0 }.joined(separator: "\n")
+        return """
+        computed=$(
+            {
+                printf '%s' "$proof_outer" | xxd -r -p
+                {
+                    printf '%s' "$proof_inner" | xxd -r -p
+        \(message)
+                } | openssl dgst -sha256 -binary
+            } | openssl dgst -sha256 -binary | xxd -p -c 64
+        )
+        """
+    }
 }

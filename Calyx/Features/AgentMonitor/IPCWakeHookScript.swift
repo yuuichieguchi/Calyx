@@ -234,15 +234,7 @@ enum IPCWakeHookScript {
         exit 0
     fi
     # HMAC-SHA256 = SHA256(outer || SHA256(inner || nonce "\\n" note)).
-    computed=$(
-        {
-            printf '%s' "$proof_outer" | xxd -r -p
-            {
-                printf '%s' "$proof_inner" | xxd -r -p
-                printf '%s\\n%s' "$nonce" "$note"
-            } | openssl dgst -sha256 -binary
-        } | openssl dgst -sha256 -binary | xxd -p -c 64
-    )
+    \(AgentHookProof.computedHMAC(messageLines: [#"printf '%s\n%s' "$nonce" "$note""#]))
     # A failing tool leaves an empty or short value that must not match
     # an empty or short proof line.
     if ! printf '%s\\n' "$computed" | LC_ALL=C grep -Eqx '[0-9a-f]{64}'; then

@@ -53,10 +53,11 @@ enum MCPHeadersHelperScript {
     emitted=0
     trap 'if [ "$emitted" != 1 ]; then printf "{}"; fi' EXIT
     expected_port="$1"
+    helper_kind="$2"
     if [ -z "$expected_port" ]; then
         exit 0
     fi
-    \(AgentEndpointFile.shellResolution)
+    \(AgentEndpointFile.shellResolution(kindVariable: "helper_kind"))
     if [ "$port" != "$expected_port" ]; then
         exit 0
     fi

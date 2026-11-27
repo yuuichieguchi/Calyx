@@ -26,7 +26,9 @@ enum WorktreeTaskPlanner {
     /// trailing option in `arguments` that takes an optional value
     /// cannot swallow the prompt, and a dash prompt is not read as an
     /// option. pi gets `--` only before a prompt starting with `-`: its
-    /// handling of `--` after other options is unverified.
+    /// handling of `--` after other options is unverified. momonga always
+    /// gets `--` before a non-empty prompt, so the prompt is never read as
+    /// an option or a subcommand.
     /// An empty prompt, or a kind that does not `acceptsInitialPrompt`
     /// (hermes), gives `baseArgv + arguments`.
     static func launchPlan(
@@ -48,6 +50,8 @@ enum WorktreeTaskPlanner {
             return WorktreeTaskLaunchPlan(argv: head + separator + [trimmed])
         case .openCode:
             return WorktreeTaskLaunchPlan(argv: head + ["--prompt", trimmed])
+        case .momonga:
+            return WorktreeTaskLaunchPlan(argv: head + ["--", trimmed])
         case .hermes:
             // Not `acceptsInitialPrompt`: handled by the guard above.
             return WorktreeTaskLaunchPlan(argv: head)
