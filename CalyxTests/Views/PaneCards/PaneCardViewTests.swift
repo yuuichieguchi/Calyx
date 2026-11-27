@@ -218,6 +218,58 @@ final class PaneCardViewTests: XCTestCase {
         XCTAssertEqual(label.textColor, palette.title)
     }
 
+    private func assertLayerBackground(_ card: PaneCardView, equals color: NSColor, file: StaticString = #filePath, line: UInt = #line) throws {
+        let actual = try XCTUnwrap(card.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB), file: file, line: line)
+        let expected = try XCTUnwrap(color.usingColorSpace(.sRGB), file: file, line: line)
+        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(actual.alphaComponent, expected.alphaComponent, accuracy: 0.001, file: file, line: line)
+    }
+
+    private func hasNoVisibleFill(_ card: PaneCardView) -> Bool {
+        guard let background = card.layer?.backgroundColor else { return true }
+        return background.alpha == 0
+    }
+
+    func test_cards_layerBackgroundIsPaletteFill() throws {
+        let fixture = makeFixture(style: .cards)
+        try assertLayerBackground(fixture.card, equals: fixture.card.palette.fill)
+    }
+
+    func test_lines_hasNoFill() {
+        let fixture = makeFixture(style: .lines)
+        XCTAssertTrue(hasNoVisibleFill(fixture.card))
+    }
+
+    func test_switchingStyle_togglesFill() throws {
+        let fixture = makeFixture(style: .cards)
+        fixture.card.style = .lines
+        fixture.card.layoutSubtreeIfNeeded()
+        XCTAssertTrue(hasNoVisibleFill(fixture.card))
+        fixture.card.style = .cards
+        fixture.card.layoutSubtreeIfNeeded()
+        try assertLayerBackground(fixture.card, equals: fixture.card.palette.fill)
+    }
+
+    func test_cards_newPaletteUpdatesFill() throws {
+        let fixture = makeFixture(style: .cards)
+        let palette = PaneCardPalette.make(themeColor: .white, terminalForeground: .black)
+        fixture.card.palette = palette
+        fixture.card.layoutSubtreeIfNeeded()
+        try assertLayerBackground(fixture.card, equals: palette.fill)
+    }
+
+    func test_cards_paletteDifferingOnlyInFillUpdatesFill() throws {
+        let fixture = makeFixture(style: .cards)
+        let current = fixture.card.palette
+        let fill = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)
+        let palette = PaneCardPalette(border: current.border, fill: fill, title: current.title, icon: current.icon)
+        fixture.card.palette = palette
+        fixture.card.layoutSubtreeIfNeeded()
+        try assertLayerBackground(fixture.card, equals: fill)
+    }
+
     func test_headerBackgroundMouseDown_makesSurfaceFirstResponder() throws {
         let fixture = makeFixture(style: .cards)
         fixture.card.isActive = false

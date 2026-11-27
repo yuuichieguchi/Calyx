@@ -204,6 +204,12 @@ private struct SidebarCardModifier: ViewModifier {
         if let insets = PaneLayoutGeometry.sidebarCardInsets(cardTopFollowsHeaderPills: cardTopFollowsHeaderPills, style: style) {
             content
                 .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
+                .background {
+                    RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+                        .fill(Color(nsColor: palette.fill))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
                         .strokeBorder(Color(nsColor: palette.border), lineWidth: 1)

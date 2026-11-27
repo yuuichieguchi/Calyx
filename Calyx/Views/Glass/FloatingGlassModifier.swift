@@ -94,8 +94,16 @@ enum GlassTheme {
     }
 
     static func cardBorder(for themeColor: NSColor) -> NSColor {
+        translucentContrast(for: themeColor, minimumContrast: cardBorderMinimumContrast)
+    }
+
+    static func cardFill(for themeColor: NSColor) -> NSColor {
+        translucentContrast(for: themeColor, minimumContrast: cardFillMinimumContrast)
+    }
+
+    static func translucentContrast(for themeColor: NSColor, minimumContrast: CGFloat) -> NSColor {
         let theme = srgbComponents(themeColor)
-        let contrast = srgbComponents(contrastColor(for: themeColor, minimumContrast: cardBorderMinimumContrast))
+        let contrast = srgbComponents(contrastColor(for: themeColor, minimumContrast: minimumContrast))
         let alpha = zip(contrast, theme).map(requiredAlpha).max() ?? 0
         guard alpha > 1e-6 else {
             return NSColor(srgbRed: contrast[0], green: contrast[1], blue: contrast[2], alpha: 1)
@@ -132,6 +140,7 @@ enum GlassTheme {
     }
 
     static let cardBorderMinimumContrast: CGFloat = 2.0
+    static let cardFillMinimumContrast: CGFloat = 1.25
     private static let cardBorderSaturationSteps = 64
     private static let cardBorderRefinementSubsteps = 16
     private static let cardBorderBisectionIterations = 32
