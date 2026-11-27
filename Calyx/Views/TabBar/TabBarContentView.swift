@@ -405,7 +405,8 @@ private struct TabItemButton: View {
             .modifier(TabChromeModifier(
                 isActive: isActive,
                 cornerRadius: 8,
-                reduceTransparency: reduceTransparency
+                reduceTransparency: reduceTransparency,
+                drawsEdge: true
             ))
         }
         .onHover { isHovering = $0 }

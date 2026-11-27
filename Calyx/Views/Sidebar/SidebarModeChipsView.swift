@@ -83,7 +83,7 @@ struct SidebarModeChipsView: View {
                 .fill(Color.white.opacity(0.08))
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                        .strokeBorder(GlassTheme.selectedPillEdge, lineWidth: 1)
                 }
         }
     }
