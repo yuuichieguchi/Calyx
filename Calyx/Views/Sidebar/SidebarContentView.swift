@@ -823,7 +823,8 @@ private struct TabRowItemView: View {
             .modifier(TabChromeModifier(
                 isActive: isActive,
                 cornerRadius: 12,
-                reduceTransparency: reduceTransparency
+                reduceTransparency: reduceTransparency,
+                drawsEdge: false
             ))
         }
         .onAssumeInsideHover($isHovering)

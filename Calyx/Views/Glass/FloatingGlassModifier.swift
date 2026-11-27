@@ -61,6 +61,8 @@ enum GlassTheme {
         Color.white.opacity(0.24)
     }
 
+    static let selectedPillEdge = Color.white.opacity(0.18)
+
     /// Whether window chrome takes its inactive-window treatment (the
     /// `GlassInactiveTintModifier` tint and the 0.5 opacity dims) in
     /// `state`. Only `.inactive` does: a window that is main but not key
@@ -242,7 +244,12 @@ struct TabChromeModifier: ViewModifier {
     let isActive: Bool
     let cornerRadius: CGFloat
     let reduceTransparency: Bool
+    let drawsEdge: Bool
     @Environment(\.controlActiveState) private var controlActiveState
+
+    static func showsEdge(isActive: Bool, reduceTransparency: Bool, drawsEdge: Bool) -> Bool {
+        isActive && !reduceTransparency && drawsEdge
+    }
 
     func body(content: Content) -> some View {
         if reduceTransparency {
@@ -254,8 +261,14 @@ struct TabChromeModifier: ViewModifier {
             if isActive {
                 content
                     .background(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.white.opacity(0.10))
+                        ZStack {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .fill(Color.white.opacity(0.10))
+                            if Self.showsEdge(isActive: isActive, reduceTransparency: reduceTransparency, drawsEdge: drawsEdge) {
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                    .strokeBorder(GlassTheme.selectedPillEdge, lineWidth: 1)
+                            }
+                        }
                     )
                     .opacity(GlassTheme.isInactiveWindowChrome(controlActiveState) ? 0.5 : 1.0)
             } else {
