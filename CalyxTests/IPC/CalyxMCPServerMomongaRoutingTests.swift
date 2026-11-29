@@ -87,7 +87,7 @@ final class CalyxMCPServerMomongaRoutingTests: XCTestCase {
     func test_agentEvent_momongaKind_createsAMomongaRow() async {
         let surface = UUID()
         let response = await sendAgentEvent(
-            #"{"hook_event_name":"SessionStart","session_id":"m1","cwd":"/tmp/repo"}"#, kind: "momonga", surface: surface
+            #"{"hook_event_name":"SessionStart","session_id":"m1","client_id":"c-1","cwd":"/tmp/repo"}"#, kind: "momonga", surface: surface
         )
         XCTAssertEqual(response.statusCode, 204)
         XCTAssertEqual(registry.entries[surface]?.kind, "momonga")
@@ -96,11 +96,11 @@ final class CalyxMCPServerMomongaRoutingTests: XCTestCase {
 
     func test_agentEvent_momongaStopFailure_settlesTheRowLikeStop() async {
         let surface = UUID()
-        _ = await sendAgentEvent(#"{"hook_event_name":"SessionStart","session_id":"m1"}"#, kind: "momonga", surface: surface)
-        _ = await sendAgentEvent(#"{"hook_event_name":"UserPromptSubmit","session_id":"m1"}"#, kind: "momonga", surface: surface)
+        _ = await sendAgentEvent(#"{"hook_event_name":"SessionStart","session_id":"m1","client_id":"c-1"}"#, kind: "momonga", surface: surface)
+        _ = await sendAgentEvent(#"{"hook_event_name":"UserPromptSubmit","session_id":"m1","client_id":"c-1","run_id":"r1"}"#, kind: "momonga", surface: surface)
         XCTAssertNotEqual(registry.entries[surface]?.state, .idle, "precondition: the prompt set the row working")
 
-        let response = await sendAgentEvent(#"{"hook_event_name":"StopFailure","session_id":"m1"}"#, kind: "momonga", surface: surface)
+        let response = await sendAgentEvent(#"{"hook_event_name":"StopFailure","session_id":"m1","client_id":"c-1","run_id":"r1"}"#, kind: "momonga", surface: surface)
 
         XCTAssertEqual(response.statusCode, 204)
         XCTAssertEqual(registry.entries[surface]?.state, .idle)
@@ -109,7 +109,7 @@ final class CalyxMCPServerMomongaRoutingTests: XCTestCase {
     // MARK: - Stop does not expire momonga approvals
 
     private func stopAfterSessionStart(kind: String, surface: UUID, stopName: String = "Stop") async {
-        _ = await sendAgentEvent(#"{"hook_event_name":"SessionStart","session_id":"s1"}"#, kind: kind, surface: surface)
+        _ = await sendAgentEvent(#"{"hook_event_name":"SessionStart","session_id":"s1","client_id":"c-1"}"#, kind: kind, surface: surface)
         let pending = ApprovalRequest(
             id: UUID(),
             source: .agentHook(toolName: "Bash", kind: kind, summary: "ls", offers: .none),
@@ -117,7 +117,7 @@ final class CalyxMCPServerMomongaRoutingTests: XCTestCase {
         )
         approvalInbox.submit(pending)
         XCTAssertEqual(approvalInbox.pending.count, 1, "precondition: one pending request")
-        _ = await sendAgentEvent("{\"hook_event_name\":\"\(stopName)\",\"session_id\":\"s1\"}", kind: kind, surface: surface)
+        _ = await sendAgentEvent("{\"hook_event_name\":\"\(stopName)\",\"session_id\":\"s1\",\"client_id\":\"c-1\",\"run_id\":\"r1\"}", kind: kind, surface: surface)
         XCTAssertEqual(registry.entries[surface]?.state, .idle, "precondition: the Stop settled the row idle")
     }
 
@@ -312,5 +312,48 @@ final class CalyxMCPServerMomongaRoutingTests: XCTestCase {
         XCTAssertNotEqual(liveness, key.proof(over: ApprovalHookResponse.message(nonce: nonce, body: Data())))
         XCTAssertNotEqual(liveness, key.proof(nonce: nonce, note: ""))
         XCTAssertEqual(liveness, expectedLivenessProof(keyBytes: key.bytes, nonce: nonce))
+    }
+
+    // MARK: - Momonga client records end to end
+
+    func test_agentEvent_momongaClients_rowFollowsTheNewestOpenClient_thenFallsBack() async {
+        let procs = FakeMomongaProcesses()
+        procs.spawn(4242, at: MomongaTestTime.at(0))
+        procs.spawn(4343, at: MomongaTestTime.at(0))
+        registry.momongaLiveness = procs.liveness
+        let surface = UUID()
+        let startedAt = MomongaTestTime.startedAtText
+
+        _ = await sendAgentEvent("""
+        {"hook_event_name":"SessionStart","session_id":"s-a","client_id":"0190a","client_pid":4242,"client_started_at":"\(startedAt)"}
+        """, kind: "momonga", surface: surface)
+        _ = await sendAgentEvent("""
+        {"hook_event_name":"SessionStart","session_id":"s-b","client_id":"0190b","client_pid":4343,"client_started_at":"\(startedAt)"}
+        """, kind: "momonga", surface: surface)
+        _ = await sendAgentEvent("""
+        {"hook_event_name":"UserPromptSubmit","session_id":"s-b","client_id":"0190b","run_id":"0190r1","client_pid":4343,"client_started_at":"\(startedAt)"}
+        """, kind: "momonga", surface: surface)
+        let late = await sendAgentEvent("""
+        {"hook_event_name":"UserPromptSubmit","session_id":"s-a","client_id":"0190a","run_id":"0190r0","client_pid":4242,"client_started_at":"\(startedAt)"}
+        """, kind: "momonga", surface: surface)
+
+        XCTAssertEqual(late.statusCode, 204)
+        XCTAssertEqual(registry.entries[surface]?.sessionID, "s-b")
+        XCTAssertEqual(registry.entries[surface]?.state, .working)
+
+        _ = await sendAgentEvent("""
+        {"hook_event_name":"SessionEnd","session_id":"s-b","client_id":"0190b","client_pid":4343,"client_started_at":"\(startedAt)"}
+        """, kind: "momonga", surface: surface)
+
+        XCTAssertEqual(registry.entries[surface]?.sessionID, "s-a")
+        XCTAssertEqual(registry.entries[surface]?.state, .working)
+        XCTAssertEqual(registry.entries[surface]?.kind, "momonga")
+    }
+
+    func test_agentEvent_momongaWithoutClientID_createsNoRow() async {
+        let surface = UUID()
+        let response = await sendAgentEvent(#"{"hook_event_name":"SessionStart","session_id":"m1"}"#, kind: "momonga", surface: surface)
+        XCTAssertEqual(response.statusCode, 204)
+        XCTAssertNil(registry.entries[surface])
     }
 }

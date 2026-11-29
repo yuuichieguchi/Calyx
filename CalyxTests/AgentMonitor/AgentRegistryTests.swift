@@ -3887,3 +3887,437 @@ final class AgentRegistryConversationEndedTests: XCTestCase {
         XCTAssertNil(registry.surfaceID(boundTo: UUID()))
     }
 }
+
+@MainActor
+final class AgentRegistryMomongaClientTests: XCTestCase {
+
+    private var procs: FakeMomongaProcesses!
+    private var registry: AgentRegistry!
+    private let surface = UUID()
+
+    override func setUp() async throws {
+        try await super.setUp()
+        procs = FakeMomongaProcesses()
+        registry = AgentRegistry()
+        registry.momongaLiveness = procs.liveness
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        procs.spawn(200, at: MomongaTestTime.at(0))
+    }
+
+    func test_defaultMomongaLiveness_isTheOSStartInMilliseconds() throws {
+        let fresh = AgentRegistry()
+        let expected = try XCTUnwrap(EndpointLiveness.startMilliseconds(ofPid: getpid()))
+        XCTAssertEqual(fresh.momongaLiveness(getpid()), expected)
+    }
+
+    override func tearDown() async throws {
+        registry.handleSurfaceDestroyed(surfaceID: surface)
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        registry = nil
+        procs = nil
+        try await super.tearDown()
+    }
+
+    private func send(_ event: AgentEvent) {
+        registry.handleHookEvent(event, surfaceID: surface, kind: AgentEntry.momongaKind)
+    }
+
+    private var row: AgentEntry? { registry.entries[surface] }
+
+    private func twoClients() {
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("SessionStart", client: "c-b", pid: 200, session: "s-b"))
+        send(momongaEvent("UserPromptSubmit", client: "c-b", run: "r1", pid: 200, session: "s-b"))
+    }
+
+    func test_clear_rowFollowsTheNewClient_andTheOldClientsLateEventIsIgnored() {
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("SessionStart", client: "c-b", pid: 100, session: "s-b"))
+
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+
+        XCTAssertEqual(row?.kind, AgentEntry.momongaKind)
+        XCTAssertEqual(row?.sessionID, "s-b")
+        XCTAssertEqual(row?.state, .idle)
+    }
+
+    func test_eventsWithoutClientID_createNoRow() {
+        send(momongaEvent("SessionStart", client: nil, session: "s1"))
+        send(momongaEvent("UserPromptSubmit", client: nil, run: "r1", session: "s1"))
+
+        XCTAssertNil(row)
+    }
+
+    func test_children_comeFromTheShownClientsRecord() {
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        send(momongaEvent("SubagentStart", client: "c-a", run: "r1", pid: 100, agent: "k1", session: "s-a"))
+        XCTAssertEqual(registry.subagentRegistry.children(of: surface).map(\.agentID), ["k1"])
+
+        send(momongaEvent("SessionStart", client: "c-b", pid: 200, session: "s-b"))
+        XCTAssertEqual(registry.subagentRegistry.children(of: surface).map(\.agentID), [])
+
+        send(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
+        XCTAssertEqual(registry.subagentRegistry.children(of: surface).map(\.agentID), ["k1"])
+        XCTAssertEqual(row?.sessionID, "s-a")
+        XCTAssertEqual(row?.state, .working)
+    }
+
+    func test_sessionEndOfOneClient_whileAnotherIsOpen_isNotDone_andPostsNoNotification() {
+        let recorder = ConversationEndedRecorder(registry: registry)
+        twoClients()
+
+        send(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
+
+        XCTAssertEqual(row?.state, .idle)
+        XCTAssertEqual(row?.sessionID, "s-a")
+        XCTAssertEqual(recorder.surfaceIDs, [])
+
+        send(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "s-a"))
+
+        XCTAssertEqual(row?.state, .done)
+        XCTAssertEqual(recorder.surfaceIDs, [surface])
+    }
+
+    func test_paneExit_endingTheOnlyClient_settles_andPostsOnce() {
+        let recorder = ConversationEndedRecorder(registry: registry)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        procs.kill(100)
+
+        XCTAssertTrue(registry.handlePaneCommandFinished(surfaceID: surface, exitCode: 0))
+
+        XCTAssertEqual(row?.state, .done)
+        XCTAssertEqual(recorder.surfaceIDs, [surface])
+    }
+
+    func test_paneExit_fallingBackToAStillOpenClient_doesNotSettle() {
+        let recorder = ConversationEndedRecorder(registry: registry)
+        twoClients()
+        procs.kill(200)
+
+        XCTAssertFalse(registry.handlePaneCommandFinished(surfaceID: surface, exitCode: 0))
+
+        XCTAssertEqual(row?.state, .idle)
+        XCTAssertEqual(row?.sessionID, "s-a")
+        XCTAssertEqual(recorder.surfaceIDs, [])
+    }
+
+    func test_suspendedPaneCommand_endsNoClient() {
+        twoClients()
+        procs.kill(200)
+
+        XCTAssertFalse(registry.handlePaneCommandFinished(surfaceID: surface, exitCode: nil, suspended: true))
+        XCTAssertFalse(registry.handlePaneCommandFinished(surfaceID: surface, exitCode: 128 + SIGTSTP))
+
+        procs.spawn(200, at: MomongaTestTime.at(0))
+        send(momongaEvent("PreToolUse", client: "c-b", run: "r1", pid: 200, session: "s-b", tool: "Bash"))
+        XCTAssertEqual(row?.sessionID, "s-b")
+        XCTAssertEqual(row?.state, .working)
+    }
+
+    func test_ghosttyCommandFinished_usesThePaneExitRule() {
+        twoClients()
+        procs.kill(200)
+        XCTAssertFalse(registry.handleGhosttyCommandFinished(surfaceID: surface, exitCode: 0))
+        XCTAssertEqual(row?.sessionID, "s-a")
+        XCTAssertEqual(row?.state, .idle)
+
+        procs.kill(100)
+        XCTAssertTrue(registry.handleGhosttyCommandFinished(surfaceID: surface, exitCode: 0))
+        XCTAssertEqual(row?.state, .done)
+    }
+
+    func test_sweep_softEndsADeadClient_andTheRowFallsBackToTheOpenOne() {
+        twoClients()
+        procs.kill(200)
+
+        registry.sweepStaleEntries()
+
+        XCTAssertEqual(row?.sessionID, "s-a")
+        XCTAssertEqual(row?.state, .idle)
+    }
+
+    func test_sweep_softEndingTheLastClient_settlesTheRowDone() {
+        let recorder = ConversationEndedRecorder(registry: registry)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"))
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        send(momongaEvent("SubagentStart", client: "c-a", run: "r1", pid: 100, agent: "k1", session: "s-a"))
+        procs.kill(100)
+
+        registry.sweepStaleEntries()
+
+        XCTAssertEqual(row?.state, .done)
+        XCTAssertEqual(registry.subagentRegistry.children(of: surface), [])
+        XCTAssertEqual(recorder.surfaceIDs, [surface])
+    }
+
+    // MARK: - Stale demotion and deferred ghostty settle
+
+    private func send(_ event: AgentEvent, at offset: TimeInterval) {
+        registry.handleHookEvent(event, surfaceID: surface, kind: AgentEntry.momongaKind, now: MomongaTestTime.at(offset))
+    }
+
+    private func startWorkingClientA() {
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a"), at: 0)
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"), at: 1)
+    }
+
+    private func deferGhosttyFinish(at offset: TimeInterval) {
+        registry.recordCalyxShellIntegrationReported(surfaceID: surface, phase: .commandStart, now: MomongaTestTime.at(offset - 5))
+        XCTAssertFalse(registry.handleGhosttyCommandFinished(surfaceID: surface, exitCode: 0, now: MomongaTestTime.at(offset)))
+        XCTAssertEqual(row?.state, .working, "precondition: ghostty deferred")
+    }
+
+    private func reviveClientA(withPID pid: pid_t, at offset: TimeInterval) {
+        procs.spawn(pid, at: MomongaTestTime.at(0))
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: pid, session: "s-a", tool: "Bash"), at: offset)
+    }
+
+    func test_sweep_aliveClientSilentPast15Minutes_rowBecomesIdle_withLastEventAtUnchanged() {
+        startWorkingClientA()
+
+        registry.sweepStaleEntries(now: MomongaTestTime.at(1 + 901))
+
+        XCTAssertEqual(row?.state, .idle)
+        XCTAssertEqual(row?.lastEventAt, MomongaTestTime.at(1))
+    }
+
+    func test_sweep_deferredGhosttyPast30s_withDeadPid_endsTheClientFinally_andClearsTheDeferral() {
+        startWorkingClientA()
+        deferGhosttyFinish(at: 10)
+        procs.kill(100)
+
+        registry.sweepStaleEntries(now: MomongaTestTime.at(41))
+        XCTAssertEqual(row?.state, .done)
+
+        reviveClientA(withPID: 101, at: 45)
+        XCTAssertEqual(row?.state, .done, "a final record is not revived by a new live pid")
+
+        procs.spawn(200, at: MomongaTestTime.at(0))
+        send(momongaEvent("SessionStart", client: "c-b", pid: 200, session: "s-b"), at: 50)
+        send(momongaEvent("UserPromptSubmit", client: "c-b", run: "r1", pid: 200, session: "s-b"), at: 51)
+        procs.kill(200)
+        registry.sweepStaleEntries(now: MomongaTestTime.at(100))
+        XCTAssertEqual(row?.state, .done)
+
+        procs.spawn(201, at: MomongaTestTime.at(0))
+        send(momongaEvent("PreToolUse", client: "c-b", run: "r1", pid: 201, session: "s-b", tool: "Bash"), at: 110)
+        XCTAssertEqual(row?.sessionID, "s-b")
+        XCTAssertEqual(row?.state, .working, "the deferral was cleared, so c-b was only soft-ended")
+    }
+
+    func test_sweep_deferredGhosttyPast30s_withAlivePid_keepsTheRow_andClearsTheDeferral() {
+        startWorkingClientA()
+        deferGhosttyFinish(at: 10)
+
+        registry.sweepStaleEntries(now: MomongaTestTime.at(41))
+        XCTAssertEqual(row?.state, .working)
+
+        procs.kill(100)
+        registry.sweepStaleEntries(now: MomongaTestTime.at(80))
+        XCTAssertEqual(row?.state, .done)
+
+        reviveClientA(withPID: 101, at: 90)
+        XCTAssertEqual(row?.state, .working, "the deferral was cleared, so c-a was only soft-ended")
+    }
+
+    func test_sweep_deferredGhosttyBefore30s_leavesTheDeferralAndTheRow() {
+        startWorkingClientA()
+        deferGhosttyFinish(at: 10)
+
+        registry.sweepStaleEntries(now: MomongaTestTime.at(39))
+        XCTAssertEqual(row?.state, .working)
+
+        procs.kill(100)
+        registry.sweepStaleEntries(now: MomongaTestTime.at(41))
+        XCTAssertEqual(row?.state, .done)
+
+        reviveClientA(withPID: 101, at: 45)
+        XCTAssertEqual(row?.state, .done, "the deferral matured at 41 s and ended c-a finally")
+    }
+
+    // MARK: - Edited files
+
+    private func editedPaths() -> [String] {
+        AgentEditedFileLog.shared.records.filter { $0.surfaceID == surface }.map(\.path)
+    }
+
+    func test_editedFiles_relativePath_resolvesAgainstTheClientRecordsProjectDir() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/repo/sub", projectDir: "/repo"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/repo/sub",
+                          tool: "Write", editedFilePaths: ["src/a.swift"]))
+
+        XCTAssertEqual(editedPaths(), ["/repo/src/a.swift"])
+    }
+
+    func test_editedFiles_withoutAnyProjectDir_keepsTheRelativePathAndIgnoresCwd() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/c"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/c",
+                          tool: "Write", editedFilePaths: ["a.txt"]))
+
+        XCTAssertEqual(editedPaths(), ["a.txt"])
+    }
+
+    private func editedPath(of toolPath: String) -> [String] {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/p", projectDir: "/p"))
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/p/sub",
+                          projectDir: "/p", tool: "Write", editedFilePaths: [toolPath]))
+        return editedPaths()
+    }
+
+    func test_editedFiles_relativePath_afterCd_resolvesAgainstProjectDirNotCwd() {
+        XCTAssertEqual(editedPath(of: "a.txt"), ["/p/a.txt"])
+    }
+
+    func test_editedFiles_childEvent_resolvesAgainstItsProjectDirNotItsCwd() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/e"))
+        send(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/e"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, agent: "child-1", session: "s-a",
+                          cwd: "/e", projectDir: "/p", tool: "Write", editedFilePaths: ["a.txt"]))
+
+        XCTAssertEqual(editedPaths(), ["/p/a.txt"])
+    }
+
+    func test_editedFiles_eventProjectDir_winsOverTheRecordsCwd() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/c"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/c",
+                          projectDir: "/p", tool: "Write", editedFilePaths: ["a.txt"]))
+
+        XCTAssertEqual(editedPaths(), ["/p/a.txt"])
+    }
+
+    func test_editedFiles_eventWithoutProjectDir_usesTheRecordsProjectDir() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/p", projectDir: "/p"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/q",
+                          tool: "Write", editedFilePaths: ["a.txt"]))
+
+        XCTAssertEqual(editedPaths(), ["/p/a.txt"])
+    }
+
+    func test_editedFiles_tildeSlashPath_isRelativeToProjectDir() {
+        XCTAssertEqual(editedPath(of: "~/x"), ["/p/~/x"])
+    }
+
+    func test_editedFiles_bareTilde_isRelativeToProjectDir() {
+        XCTAssertEqual(editedPath(of: "~"), ["/p/~"])
+    }
+
+    func test_editedFiles_tildeUserPath_isRelativeToProjectDir() {
+        XCTAssertEqual(editedPath(of: "~root/x"), ["/p/~root/x"])
+    }
+
+    func test_editedFiles_dotDotInside_popsOneComponent() {
+        XCTAssertEqual(editedPath(of: "a/../b"), ["/p/b"])
+    }
+
+    func test_editedFiles_dotRepeatedSlashAndTrailingSlash_collapse() {
+        XCTAssertEqual(editedPath(of: "./a//b/"), ["/p/a/b"])
+    }
+
+    func test_editedFiles_dotDotBeyondRoot_stopsAtRoot() {
+        XCTAssertEqual(editedPath(of: "../../../x"), ["/x"])
+    }
+
+    func test_editedFiles_absolutePath_isNormalized() {
+        XCTAssertEqual(editedPath(of: "/abs/./y/../z"), ["/abs/z"])
+    }
+
+    func test_editedFiles_absolutePath_symlinksAreNotResolved() {
+        XCTAssertEqual(editedPath(of: "/private/var/x"), ["/private/var/x"])
+    }
+
+    func test_editedFiles_emptyPath_isNotRecorded() {
+        XCTAssertEqual(editedPath(of: ""), [])
+    }
+
+    func test_claudeCodeEditedFiles_tildePath_isKeptAsToday() {
+        let claude = UUID()
+        AgentEditedFileLog.shared.removeAll(for: claude)
+        defer {
+            registry.handleSurfaceDestroyed(surfaceID: claude)
+            AgentEditedFileLog.shared.removeAll(for: claude)
+        }
+
+        registry.handleHookEvent(
+            AgentEvent(hookEventName: "PreToolUse", sessionID: "s1", cwd: "/c", message: nil,
+                       toolName: "Write", editedFilePaths: ["~/x", "a.txt"]),
+            surfaceID: claude, kind: AgentEntry.claudeCodeKind
+        )
+
+        XCTAssertEqual(AgentEditedFileLog.shared.records.filter { $0.surfaceID == claude }.map(\.path),
+                       ["~/x", "/c/a.txt"])
+    }
+
+    func test_row_cwd_isTheProjectDir_andDoesNotFollowACd() {
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/p", projectDir: "/p"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/p/sub",
+                          projectDir: "/p", tool: "Bash"))
+
+        XCTAssertEqual(row?.cwd, "/p")
+    }
+
+    func test_editedFiles_ofANonShownClient_resolveAgainstThatClientsOwnProjectDir() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/outer/x", projectDir: "/outer"))
+        send(momongaEvent("SessionStart", client: "c-b", pid: 200, session: "s-b", cwd: "/inner/y", projectDir: "/inner"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/outer/x",
+                          tool: "Edit", editedFilePaths: ["main.swift"]))
+
+        XCTAssertEqual(row?.sessionID, "s-b", "precondition: c-b is shown")
+        XCTAssertEqual(editedPaths(), ["/outer/main.swift"])
+    }
+
+    func test_editedFiles_absolutePath_isKeptAsIs() {
+        AgentEditedFileLog.shared.removeAll(for: surface)
+        send(momongaEvent("SessionStart", client: "c-a", pid: 100, session: "s-a", cwd: "/repo/sub", projectDir: "/repo"))
+
+        send(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, session: "s-a", cwd: "/repo/sub",
+                          tool: "Write", editedFilePaths: ["/etc/hosts"]))
+
+        XCTAssertEqual(editedPaths(), ["/etc/hosts"])
+    }
+
+    // MARK: - Other kinds unchanged
+
+    func test_claudeCodePane_withTwoSessionIDs_stillDiscardsTheMismatchedNonForwardEvent() {
+        let claude = UUID()
+        defer { registry.handleSurfaceDestroyed(surfaceID: claude) }
+        registry.handleHookEvent(momongaEvent("SessionStart", client: "c-a", session: "session-a"),
+                                 surfaceID: claude, kind: AgentEntry.claudeCodeKind)
+        registry.handleHookEvent(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", session: "session-a"),
+                                 surfaceID: claude, kind: AgentEntry.claudeCodeKind)
+
+        registry.handleHookEvent(momongaEvent("SessionEnd", client: "c-b", session: "stale-session"),
+                                 surfaceID: claude, kind: AgentEntry.claudeCodeKind)
+
+        XCTAssertEqual(registry.entries[claude]?.sessionID, "session-a")
+        XCTAssertEqual(registry.entries[claude]?.state, .working)
+        XCTAssertEqual(registry.entries[claude]?.kind, AgentEntry.claudeCodeKind)
+    }
+
+    func test_claudeCodePane_eventsWithoutClientID_stillCreateARow() {
+        let claude = UUID()
+        defer { registry.handleSurfaceDestroyed(surfaceID: claude) }
+
+        registry.handleHookEvent(momongaEvent("SessionStart", client: nil, session: "session-a"),
+                                 surfaceID: claude, kind: AgentEntry.claudeCodeKind)
+
+        XCTAssertEqual(registry.entries[claude]?.sessionID, "session-a")
+        XCTAssertEqual(registry.entries[claude]?.state, .idle)
+    }
+}

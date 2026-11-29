@@ -277,3 +277,25 @@ final class AgentEditedFileExtractorTests: XCTestCase {
         XCTAssertEqual(event?.editedFilePaths, [])
     }
 }
+
+final class MomongaEditedPathTests: XCTestCase {
+
+    func test_resolved_slashFollowedByACombiningMark_isStillASeparator() {
+        XCTAssertEqual(MomongaEditedPath.resolved("/\u{301}", projectDir: "/p"), "/\u{301}")
+        XCTAssertEqual(MomongaEditedPath.resolved("/\u{200D}", projectDir: "/p"), "/\u{200D}")
+    }
+
+    func test_resolved_dotFollowedBySlashAndACombiningMark_isStillADot() {
+        XCTAssertEqual(MomongaEditedPath.resolved("./\u{301}", projectDir: "/p"), "/p/\u{301}")
+        XCTAssertEqual(MomongaEditedPath.resolved("./\u{200D}", projectDir: "/p"), "/p/\u{200D}")
+    }
+
+    func test_resolved_dotDotAfterACombiningMarkSegment_popsThatSegment() {
+        XCTAssertEqual(MomongaEditedPath.resolved("\u{301}/..", projectDir: "/p"), "/p")
+        XCTAssertEqual(MomongaEditedPath.resolved("\u{200D}/..", projectDir: "/p"), "/p")
+    }
+
+    func test_resolved_dotWithACombiningMark_isASegmentNotADot() {
+        XCTAssertEqual(MomongaEditedPath.resolved(".\u{301}", projectDir: "/p"), "/p/.\u{301}")
+    }
+}

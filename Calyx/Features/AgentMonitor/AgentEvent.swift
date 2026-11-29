@@ -205,6 +205,11 @@ struct AgentEvent: Sendable, Equatable {
     /// already ran, so recording it would only duplicate the edit its
     /// own `PreToolUse` already recorded.
     var editedFilePaths: [String] = []
+    var clientID: String? = nil
+    var runID: String? = nil
+    var clientPID: Int32? = nil
+    var clientStartedAt: String? = nil
+    var projectDir: String? = nil
 
     /// Whether this event fired inside a subagent rather than the main
     /// thread. The ONLY subagent predicate in the codebase: `agentType`
@@ -249,8 +254,29 @@ struct AgentEvent: Sendable, Equatable {
                 hookEventName: hookEventName,
                 toolName: object["tool_name"] as? String,
                 toolInput: object["tool_input"]
-            )
+            ),
+            clientID: nonEmptyString(object["client_id"]),
+            runID: nonEmptyString(object["run_id"]),
+            clientPID: clientPID(object["client_pid"]),
+            clientStartedAt: nonEmptyString(object["client_started_at"]),
+            projectDir: nonEmptyString(object["project_dir"])
         )
+    }
+
+    private static func nonEmptyString(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func clientPID(_ value: Any?) -> Int32? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !(number is NSDecimalNumber),
+              !CFNumberIsFloatType(number)
+        else { return nil }
+        let integer = number.int64Value
+        guard (1...Int64(Int32.max)).contains(integer) else { return nil }
+        return Int32(integer)
     }
 
     /// The single-line, redacted, capped, empty-mapped-to-nil summary for one

@@ -39,6 +39,10 @@ final class AgentRegistry {
     /// parent row itself. See `SubagentRegistry`'s own doc comment.
     let subagentRegistry = SubagentRegistry()
 
+    @ObservationIgnored var momongaLiveness: (pid_t) -> Int64? = EndpointLiveness.startMilliseconds(ofPid:)
+
+    @ObservationIgnored private var momongaBooks: [UUID: MomongaClientBook] = [:]
+
     /// Human-readable descriptions of agent CLI config write failures,
     /// one domain of the persistent warning banner `integrationIssues`
     /// combines. Set wholesale by `setConfigIssues` (called by
@@ -206,6 +210,7 @@ final class AgentRegistry {
         sweepTask?.cancel()
         sweepTask = nil
         subagentRegistry.reset()
+        momongaBooks.removeAll()
         AgentEditedFileLog.shared.reset()
         IPCMessageEventFeed.shared.reset()
     }
@@ -304,6 +309,10 @@ final class AgentRegistry {
         kind: String = AgentEntry.claudeCodeKind,
         now: Date = Date()
     ) {
+        guard kind != AgentEntry.momongaKind else {
+            handleMomongaHookEvent(event, surfaceID: surfaceID, now: now)
+            return
+        }
         apply(
             AgentStateResolver.resolve(
                 .hook(event, kind: kind),
@@ -315,7 +324,7 @@ final class AgentRegistry {
             ),
             surfaceID: surfaceID
         )
-        recordEditedFiles(of: event, surfaceID: surfaceID, now: now)
+        recordEditedFiles(of: event, baseDirectory: event.cwd ?? entries[surfaceID]?.cwd, surfaceID: surfaceID, now: now)
         // A child is only ever tracked under a live row: read the row
         // AFTER apply() above so this decision uses its post-event state,
         // mirroring AgentStateResolver.resolveHookRow's own
@@ -347,9 +356,75 @@ final class AgentRegistry {
     /// row's -- Grok strips `cwd` from a child's events -- because the
     /// log's consumers see no cwd at all. With neither, the path is kept
     /// as the tool named it.
-    private func recordEditedFiles(of event: AgentEvent, surfaceID: UUID, now: Date) {
+    private func handleMomongaHookEvent(_ event: AgentEvent, surfaceID: UUID, now: Date) {
+        var book = momongaBooks[surfaceID] ?? MomongaClientBook()
+        book.receive(event, now: now, liveness: momongaLiveness)
+        if !book.records.isEmpty { momongaBooks[surfaceID] = book }
+        let currentEvidence = evidence[surfaceID] ?? AgentEvidence()
+        writeMomongaRow(
+            from: book, surfaceID: surfaceID,
+            evidence: currentEvidence.clearingInferredEvidence(),
+            incomingBlockedSince: currentEvidence.blockedSince,
+            learnedPeerID: event.ipcSelfPeerID.flatMap(UUID.init(uuidString:)),
+            now: now
+        )
+        let record = event.clientID.flatMap { book.records[$0] }
         guard !event.editedFilePaths.isEmpty, let toolName = event.toolName else { return }
-        let baseDirectory = event.cwd ?? entries[surfaceID]?.cwd
+        let projectDir = event.projectDir ?? record?.projectDir
+        let paths = event.editedFilePaths.compactMap { MomongaEditedPath.resolved($0, projectDir: projectDir) }
+        AgentEditedFileLog.shared.record(surfaceID: surfaceID, paths: paths, toolName: toolName, at: now)
+    }
+
+    @discardableResult
+    private func writeMomongaRow(
+        from book: MomongaClientBook,
+        surfaceID: UUID,
+        evidence newEvidence: AgentEvidence,
+        incomingBlockedSince: Date?,
+        learnedPeerID: UUID? = nil,
+        now: Date
+    ) -> Bool {
+        let previous = entries[surfaceID]
+        let resolution: AgentResolution
+        if var row = book.row(surfaceID: surfaceID) {
+            row.unreadCount = previous?.unreadCount ?? row.unreadCount
+            resolution = .write(row, evidence: newEvidence)
+        } else {
+            resolution = .keep(evidence: newEvidence)
+        }
+        apply(
+            resolution
+                .withLearnedPeerID(learnedPeerID)
+                .trackingBlockedSince(previousState: previous?.state, incomingBlockedSince: incomingBlockedSince, now: now),
+            surfaceID: surfaceID
+        )
+        guard case .write(let row) = resolution.row else { return false }
+        subagentRegistry.replaceChildren(of: surfaceID, with: book.children(parentSurfaceID: surfaceID))
+        return row.state == .done && previous?.state != .done
+    }
+
+    private func momongaBook(ownerOf surfaceID: UUID) -> MomongaClientBook? {
+        guard let entry = entries[surfaceID], entry.kind == AgentEntry.momongaKind, entry.source == .hooks,
+              let book = momongaBooks[surfaceID], !book.records.isEmpty
+        else { return nil }
+        return book
+    }
+
+    private func settlePaneCommand(_ resolution: AgentResolution, surfaceID: UUID, now: Date) -> Bool {
+        guard resolution.didSettle, var book = momongaBook(ownerOf: surfaceID) else {
+            apply(resolution, surfaceID: surfaceID)
+            return resolution.didSettle
+        }
+        book.paneExited(liveness: momongaLiveness)
+        momongaBooks[surfaceID] = book
+        return writeMomongaRow(
+            from: book, surfaceID: surfaceID, evidence: resolution.evidence,
+            incomingBlockedSince: evidence[surfaceID]?.blockedSince, now: now
+        )
+    }
+
+    private func recordEditedFiles(of event: AgentEvent, baseDirectory: String?, surfaceID: UUID, now: Date) {
+        guard !event.editedFilePaths.isEmpty, let toolName = event.toolName else { return }
         let paths = event.editedFilePaths.map { path -> String in
             guard !(path as NSString).isAbsolutePath, let baseDirectory else { return path }
             return (baseDirectory as NSString).appendingPathComponent(path)
@@ -523,8 +598,7 @@ final class AgentRegistry {
             context: context(for: surfaceID),
             now: now
         )
-        apply(resolution, surfaceID: surfaceID)
-        return resolution.didSettle
+        return settlePaneCommand(resolution, surfaceID: surfaceID, now: now)
     }
 
     /// Settles `surfaceID`'s entry to `.done` in response to
@@ -578,8 +652,7 @@ final class AgentRegistry {
             context: context(for: surfaceID),
             now: now
         )
-        apply(resolution, surfaceID: surfaceID)
-        return resolution.didSettle
+        return settlePaneCommand(resolution, surfaceID: surfaceID, now: now)
     }
 
     // MARK: - Resolver Application
@@ -945,6 +1018,21 @@ final class AgentRegistry {
     /// reports nothing to it.
     func sweepStaleEntries(now: Date = Date()) {
         for (surfaceID, entry) in entries {
+            if var book = momongaBook(ownerOf: surfaceID) {
+                book.sweep(now: now, liveness: momongaLiveness)
+                let currentEvidence = evidence[surfaceID] ?? AgentEvidence()
+                var sweptEvidence = currentEvidence
+                if let answered = AgentStateResolver.answeringMaturedGhosttyDeferral(currentEvidence, now: now) {
+                    book.paneExited(liveness: momongaLiveness)
+                    sweptEvidence = answered
+                }
+                momongaBooks[surfaceID] = book
+                writeMomongaRow(
+                    from: book, surfaceID: surfaceID, evidence: sweptEvidence,
+                    incomingBlockedSince: currentEvidence.blockedSince, now: now
+                )
+                continue
+            }
             apply(
                 AgentStateResolver.resolve(
                     .staleSweep,
@@ -967,6 +1055,7 @@ final class AgentRegistry {
         evidence.removeValue(forKey: surfaceID)
         calyxShellIntegrationReportedSurfaces.remove(surfaceID)
         subagentRegistry.handleSurfaceDestroyed(parentSurfaceID: surfaceID)
+        momongaBooks.removeValue(forKey: surfaceID)
         AgentEditedFileLog.shared.removeAll(for: surfaceID)
     }
 

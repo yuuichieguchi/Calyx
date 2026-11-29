@@ -373,7 +373,7 @@ enum AgentStateResolver {
 
     /// `.working` entries idle this long without a new hook event are
     /// treated as crashed by `AgentRegistry.sweepStaleEntries`.
-    private static let staleWorkingThreshold: TimeInterval = 15 * 60
+    static let staleWorkingThreshold: TimeInterval = 15 * 60
 
     /// Consecutive `nil` screen-classification results (no known
     /// blocked/working pattern recognized) that retire a
@@ -438,7 +438,7 @@ enum AgentStateResolver {
     /// than clearing `.blocked` -- see `AgentRegistry.handleHookEvent`'s
     /// own guard for the full rationale (why 1.5s, and the accepted
     /// trade-off).
-    private static let preToolUseRaceWindow: TimeInterval = 1.5
+    static let preToolUseRaceWindow: TimeInterval = 1.5
 
     /// POSIX signals that can only stop (suspend) a process, never
     /// terminate it -- unlike every other signal, delivering one of
@@ -555,6 +555,15 @@ enum AgentStateResolver {
     /// evidence is ghostty's signal, and a ghostty-sourced settle never
     /// expires a surface's pending approvals -- only a Calyx-sourced one
     /// over `/command-event` does (`CalyxMCPServer.routeCommandEvent`).
+    static func answeringMaturedGhosttyDeferral(_ evidence: AgentEvidence, now: Date) -> AgentEvidence? {
+        guard let deferredAt = evidence.deferredGhosttyFinishAt,
+              now.timeIntervalSince(deferredAt) > deferredGhosttySettleDelay
+        else { return nil }
+        var answered = evidence
+        answered.deferredGhosttyFinishAt = nil
+        return answered
+    }
+
     private static func resolveStaleSweep(
         current: AgentEntry?,
         evidence: AgentEvidence,
@@ -567,13 +576,9 @@ enum AgentStateResolver {
             return .keep(evidence: evidence)
         }
 
-        if existing.state != .done,
-           let deferredAt = evidence.deferredGhosttyFinishAt,
-           now.timeIntervalSince(deferredAt) > deferredGhosttySettleDelay {
+        if existing.state != .done, let answered = answeringMaturedGhosttyDeferral(evidence, now: now) {
             var updated = existing
             updated.state = .done
-            var answered = evidence
-            answered.deferredGhosttyFinishAt = nil
             return .write(updated, evidence: answered)
         }
 

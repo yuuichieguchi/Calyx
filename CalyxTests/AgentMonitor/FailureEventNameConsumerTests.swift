@@ -10,7 +10,8 @@ private enum Dialect: CaseIterable, CustomStringConvertible {
     func payload(_ event: String, session: String = "s1", tool: String? = nil, child: String? = nil) -> String {
         switch self {
         case .momonga:
-            var fields = ["\"hook_event_name\":\"\(event)\"", "\"session_id\":\"\(session)\""]
+            var fields = ["\"hook_event_name\":\"\(event)\"", "\"session_id\":\"\(session)\"", "\"client_id\":\"c-\(session)\""]
+            if event != "SessionStart", event != "SessionEnd" { fields.append("\"run_id\":\"r1\"") }
             if let tool { fields.append("\"tool_name\":\"\(tool)\"") }
             if let child { fields.append("\"agent_id\":\"\(child)\"") }
             return "{" + fields.joined(separator: ",") + "}"
@@ -164,10 +165,10 @@ final class FailureEventNameRoutingTests: XCTestCase {
         for dialect in Dialect.allCases {
             for name in ["PostToolUse", "PostToolUseFailure"] {
                 let surface = UUID()
-                await send(dialect.payload("SessionStart", session: "old"), kind: dialect.kind, surface: surface)
-                await send(dialect.payload("Stop", session: "old"), kind: dialect.kind, surface: surface)
-                await send(dialect.payload(name, session: "new", tool: "Bash"), kind: dialect.kind, surface: surface)
-                XCTAssertEqual(registry.entries[surface]?.sessionID, "new", "[\(dialect), \(name)]")
+                await send(dialect.payload("SessionStart", session: "s1-old"), kind: dialect.kind, surface: surface)
+                await send(dialect.payload("Stop", session: "s1-old"), kind: dialect.kind, surface: surface)
+                await send(dialect.payload(name, session: "s2-new", tool: "Bash"), kind: dialect.kind, surface: surface)
+                XCTAssertEqual(registry.entries[surface]?.sessionID, "s2-new", "[\(dialect), \(name)]")
                 XCTAssertEqual(registry.entries[surface]?.state, .working, "[\(dialect), \(name)]")
             }
         }
