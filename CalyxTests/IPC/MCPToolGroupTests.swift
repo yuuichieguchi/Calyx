@@ -183,11 +183,12 @@ final class MCPToolGroupRouterTests: XCTestCase {
     func test_instructions_allGroups_carryEveryFamilyParagraph() throws {
         for peer in [nil, UUID()] as [UUID?] {
             let p = try paragraphs(Set(MCPToolGroup.allCases), peerID: peer)
-            XCTAssertTrue(has(p, "lsp_*"))
+            XCTAssertTrue(has(p, "LSP tools (lsp_*)"))
             XCTAssertTrue(has(p, "terminal_*"))
+            XCTAssertTrue(has(p, "shell integration"))
             XCTAssertTrue(has(p, "pane_list"))
             XCTAssertTrue(has(p, "pane_run"))
-            XCTAssertTrue(has(p, "usage_*"))
+            XCTAssertTrue(has(p, "usage_report"))
             XCTAssertTrue(has(p, "list_peers"))
         }
     }
@@ -223,20 +224,21 @@ final class MCPToolGroupRouterTests: XCTestCase {
     func test_instructions_eachNonLSPFamily_followsItsGroup() throws {
         let terminal = try paragraphs([.terminal])
         XCTAssertTrue(has(terminal, "terminal_*"))
-        XCTAssertFalse(has(terminal, "lsp_*"))
+        XCTAssertTrue(has(terminal, "shell integration"))
+        XCTAssertFalse(has(terminal, "LSP tools (lsp_*)"))
         XCTAssertFalse(has(terminal, "pane_list"))
-        XCTAssertFalse(has(terminal, "usage_*"))
+        XCTAssertFalse(has(terminal, "usage_report"))
 
         let cockpit = try paragraphs([.cockpit])
         XCTAssertTrue(has(cockpit, "pane_list"))
         XCTAssertTrue(has(cockpit, "pane_run"))
-        XCTAssertFalse(has(cockpit, "lsp_*"))
+        XCTAssertFalse(has(cockpit, "LSP tools (lsp_*)"))
         XCTAssertFalse(has(cockpit, "terminal_*"))
-        XCTAssertFalse(has(cockpit, "usage_*"))
+        XCTAssertFalse(has(cockpit, "usage_report"))
 
         let usage = try paragraphs([.usage])
-        XCTAssertTrue(has(usage, "usage_*"))
-        XCTAssertFalse(has(usage, "lsp_*"))
+        XCTAssertTrue(has(usage, "usage_report"))
+        XCTAssertFalse(has(usage, "LSP tools (lsp_*)"))
         XCTAssertFalse(has(usage, "terminal_*"))
         XCTAssertFalse(has(usage, "pane_list"))
     }
@@ -249,11 +251,12 @@ final class MCPToolGroupRouterTests: XCTestCase {
             XCTAssertFalse(has(p, "receive_messages"))
             XCTAssertFalse(has(p, "list_peers"))
             XCTAssertFalse(has(p, "broadcast"))
-            XCTAssertTrue(has(p, "lsp_*"))
+            XCTAssertTrue(has(p, "LSP tools (lsp_*)"))
             XCTAssertTrue(has(p, "terminal_*"))
+            XCTAssertTrue(has(p, "shell integration"))
             XCTAssertTrue(has(p, "pane_list"))
             XCTAssertTrue(has(p, "pane_run"))
-            XCTAssertTrue(has(p, "usage_*"))
+            XCTAssertTrue(has(p, "usage_report"))
         }
     }
 

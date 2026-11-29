@@ -219,13 +219,8 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
 
         XCTAssertEqual(
             paragraph,
-            "Usage tools (usage_*) report Claude Code token usage as counted by Claude Code itself and received by "
-                + "Calyx over its telemetry, and work only while Settings > Agents > Usage Tracking is on. Use "
-                + "usage_report to aggregate input, cache and output tokens by model, effort, thread, agent_type, "
-                + "day, project or session, optionally limited to the last N days, a since/until range, one session "
-                + "(session_id \"current\" is the session in your own pane), a project or a thread. Rows with "
-                + "unreported true are tokens Calyx knows were used but did not receive in detail; the notes field "
-                + "explains them.")
+            "usage_report reports the Claude Code token usage Calyx received and works only while "
+                + "Settings > Agents > Usage Tracking is on.")
         for gone in ["transcript", "lower bound", "lower than", "branch", "advisor", "responses", "thinking_tokens"] {
             XCTAssertFalse(lowered.contains(gone), "\(gone) in \(paragraph)")
         }

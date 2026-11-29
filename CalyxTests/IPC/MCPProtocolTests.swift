@@ -138,7 +138,7 @@ final class MCPProtocolTests: XCTestCase {
         let instructions = try XCTUnwrap(initResult.instructions)
 
         XCTAssertFalse(
-            instructions.contains("Immediately after connecting, call register_peer"),
+            instructions.contains("Right after connecting, call register_peer"),
             "instructions for a connection WITH an auto-registered peerID must no longer " +
             "unconditionally instruct the client to call register_peer immediately after connecting " +
             "— this contradicted initialize's own auto-registration and caused a second, orphaned " +
@@ -182,7 +182,7 @@ final class MCPProtocolTests: XCTestCase {
         let instructions = try XCTUnwrap(initResult.instructions)
 
         XCTAssertTrue(
-            instructions.contains("Immediately after connecting, call register_peer once"),
+            instructions.contains("Right after connecting, call register_peer once with a name based on your task or working directory and a role describing your function; do not call it again in this session."),
             "instructions for a connection with no auto-registered peerID (no surface binding) must " +
             "retain the original 'call register_peer immediately' guidance — without a surface " +
             "binding there is no rename semantics to fall back on, so self-registration is still " +
@@ -789,10 +789,11 @@ final class MCPProtocolTests: XCTestCase {
                       "allTools must include every tool terminalTools advertises")
     }
 
-    func test_instructions_mentionsTerminalAwaitCommand() {
-        XCTAssertTrue(MCPRouter.instructions.contains("terminal_await_command"),
-                      "The default instructions text must mention terminal_await_command so an MCP " +
-                      "client can discover the terminal_* tool surface")
+    func test_instructions_mentionTerminalFamilyAndShellIntegration_awaitCommandDescriptionDocumentsTimeout() throws {
+        XCTAssertTrue(MCPRouter.instructions.contains("terminal_*"))
+        XCTAssertTrue(MCPRouter.instructions.contains("need shell integration (zsh and fish only)"))
+        let awaitTool = try XCTUnwrap(MCPRouter.allTools.first { $0.name == "terminal_await_command" })
+        XCTAssertTrue(awaitTool.description.contains("{\"status\": \"timeout\"}"), awaitTool.description)
     }
 
     // ==================== agent_status (Cockpit, read-only) ====================
@@ -833,9 +834,11 @@ final class MCPProtocolTests: XCTestCase {
         for paragraphs in [plain, registered] {
             let mentioning = paragraphs.filter { $0.contains("agent_status") }
             XCTAssertEqual(mentioning.count, 1, "exactly one paragraph names agent_status: \(paragraphs)")
-            XCTAssertTrue(mentioning.first?.hasPrefix("Cockpit pane-discovery") == true,
+            XCTAssertTrue(mentioning.first?.hasPrefix("Use pane_list, agent_status, pane_split and tab_create") == true,
                           "agent_status belongs in the ungated Cockpit paragraph: \(mentioning)")
-            let execution = paragraphs.filter { $0.hasPrefix("Cockpit also offers") }
+            let execution = paragraphs.filter {
+                $0.contains("pane_run") && $0.contains("pane_send_keys") && $0.contains("palette_execute")
+            }
             XCTAssertEqual(execution.count, 1)
             XCTAssertFalse(execution.first?.contains("agent_status") ?? true,
                            "the gated execution paragraph must not name agent_status")
