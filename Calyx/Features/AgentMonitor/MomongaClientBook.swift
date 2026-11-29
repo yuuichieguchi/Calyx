@@ -45,6 +45,7 @@ struct MomongaClientBook: Sendable, Equatable {
     mutating func receive(_ event: AgentEvent, now: Date, liveness: Liveness) {
         guard let clientID = event.clientID, let eventID = event.eventID else { return }
         var record = records[clientID] ?? MomongaClientRecord(clientID: clientID, lastEventAt: now)
+        record.lastEventID = Self.laterEventID(record.lastEventID, eventID)
 
         if isIgnored(event, by: record, liveness: liveness) {
             if finalizesRun(event), let run = (event.runID ?? record.runID)?.lowercased() {
@@ -56,7 +57,6 @@ struct MomongaClientBook: Sendable, Equatable {
         }
 
         if record.ending == .soft { record.ending = .open }
-        record.lastEventID = Self.laterEventID(record.lastEventID, eventID)
         adoptPID(of: event, into: &record, liveness: liveness)
 
         if event.agentID == nil, event.hookEventName == "SessionStart" {

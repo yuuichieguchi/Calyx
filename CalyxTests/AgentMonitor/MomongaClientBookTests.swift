@@ -318,14 +318,16 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(childIDs, ["k1"])
     }
 
-    func test_softEndedClient_unseenStopCancelled_onlyMarksTheRunEnded() {
+    func test_softEndedClient_unseenStopCancelled_marksTheRunEnded_andMovesOnlyLastEventID() {
         relayedClient()
         let before = book.records["c-a"]
+        let cancelID = MomongaEventIDs.next()
 
-        receive(momongaEvent("StopCancelled", client: "c-a", run: "r2", pid: 100))
+        receive(momongaEvent("StopCancelled", client: "c-a", eventID: cancelID, run: "r2", pid: 100))
 
         var expected = before
         expected?.endedRunIDs.insert("r2")
+        expected?.lastEventID = cancelID
         XCTAssertEqual(book.records["c-a"], expected)
     }
 
@@ -898,17 +900,148 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(row?.sessionID, "s-b")
     }
 
-    func test_display_ignoredEventDoesNotChangeLastEventID() {
+    func test_display_ignoredEventWithALargerEventID_movesLastEventID_andTakesTheRow() {
         startClient("c-b", pid: 200, session: "s-b")
         receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
-        let lastOfB = book.records["c-b"]?.lastEventID
         startClient("c-a", pid: 100, session: "s-a")
         receive(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "s-a"))
+        let ignoredID = MomongaEventIDs.next()
 
-        receive(momongaEvent("UserPromptSubmit", client: "c-b", run: "r1", pid: 200, session: "s-b"))
+        receive(momongaEvent("UserPromptSubmit", client: "c-b", eventID: ignoredID, run: "r1", pid: 200, session: "s-b"))
 
-        XCTAssertEqual(book.records["c-b"]?.lastEventID, lastOfB)
-        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(book.records["c-b"]?.lastEventID, ignoredID)
+        XCTAssertEqual(book.records["c-b"]?.ending, .final)
+        XCTAssertEqual(book.records["c-b"]?.state, .done)
+        XCTAssertEqual(book.shownClientID, "c-b")
+        XCTAssertEqual(row?.sessionID, "s-b")
+        XCTAssertEqual(row?.state, .done)
+    }
+
+    private func softReproduction(lateStopFirst: Bool) {
+        let startOfB = MomongaEventIDs.next()
+        let endOfA = MomongaEventIDs.next()
+        let lateStopOfB = MomongaEventIDs.next()
+        procs.spawn(2, at: MomongaTestTime.at(0))
+        receive(momongaEvent("SessionStart", client: "c-b", eventID: startOfB, pid: 2, session: "s-b"))
+        procs.kill(2)
+        let endA = momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, session: "s-a")
+        let stopB = momongaEvent("Stop", client: "c-b", eventID: lateStopOfB, run: "r1", pid: 2, session: "s-b")
+        if lateStopFirst {
+            receive(stopB)
+            receive(endA)
+        } else {
+            receive(endA)
+            receive(stopB)
+        }
+    }
+
+    func test_display_softEndedClientsLateEvent_showsItInBothDeliveryOrders() {
+        for lateStopFirst in [false, true] {
+            setUp()
+            softReproduction(lateStopFirst: lateStopFirst)
+
+            XCTAssertEqual(book.records["c-b"]?.ending, .soft, "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(book.records["c-a"]?.ending, .final, "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(book.shownClientID, "c-b", "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(row?.sessionID, "s-b", "lateStopFirst: \(lateStopFirst)")
+        }
+    }
+
+    func test_display_finallyEndedClientsLateEvent_showsItInBothDeliveryOrders() {
+        for lateStopFirst in [false, true] {
+            setUp()
+            let endOfB = MomongaEventIDs.next()
+            let endOfA = MomongaEventIDs.next()
+            let lateStopOfB = MomongaEventIDs.next()
+            let endB = momongaEvent("SessionEnd", client: "c-b", eventID: endOfB, session: "s-b")
+            let endA = momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, session: "s-a")
+            let stopB = momongaEvent("Stop", client: "c-b", eventID: lateStopOfB, run: "r1", session: "s-b")
+            let order = lateStopFirst ? [stopB, endB, endA] : [endB, endA, stopB]
+
+            order.forEach(receive)
+
+            XCTAssertEqual(book.records["c-b"]?.ending, .final, "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(book.records["c-a"]?.ending, .final, "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(book.records["c-b"]?.lastEventID, lateStopOfB, "lateStopFirst: \(lateStopFirst)")
+            XCTAssertEqual(book.shownClientID, "c-b", "lateStopFirst: \(lateStopFirst)")
+        }
+    }
+
+    func test_ignoredEventOfAFinalRecord_onlyMovesLastEventID() throws {
+        startClient("c-b", pid: 200, session: "s-b")
+        receive(momongaEvent("UserPromptSubmit", client: "c-b", run: "r1", pid: 200, session: "s-b", cwd: "/first"))
+        receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
+        let before = try XCTUnwrap(book.records["c-b"])
+        procs.spawn(300, at: MomongaTestTime.at(0))
+        let ignoredID = MomongaEventIDs.next()
+
+        receive(momongaEvent("PreToolUse", client: "c-b", eventID: ignoredID, run: "r2", pid: 300,
+                             startedAt: MomongaTestTime.startedAtText, agent: "k1", session: "s-other",
+                             cwd: "/elsewhere", projectDir: "/project", tool: "Bash", toolSummary: "ls"))
+
+        var expected = before
+        expected.lastEventID = ignoredID
+        XCTAssertEqual(book.records["c-b"], expected)
+    }
+
+    func test_ignoredEventOfASoftEndedRecord_onlyMovesLastEventID() throws {
+        relayedClient()
+        let before = try XCTUnwrap(book.records["c-a"])
+        XCTAssertEqual(before.ending, .soft, "precondition")
+        let ignoredID = MomongaEventIDs.next()
+
+        receive(momongaEvent("PreToolUse", client: "c-a", eventID: ignoredID, run: "r1", pid: 100,
+                             cwd: "/elsewhere", projectDir: "/project", tool: "Read", toolSummary: "file"))
+
+        var expected = before
+        expected.lastEventID = ignoredID
+        XCTAssertEqual(book.records["c-a"], expected)
+    }
+
+    func test_ignoredEventWithASmallerEventID_leavesTheRecordUnchanged() throws {
+        let smaller = MomongaEventIDs.next()
+        startClient("c-b", pid: 200, session: "s-b")
+        receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
+        let before = try XCTUnwrap(book.records["c-b"])
+
+        receive(momongaEvent("UserPromptSubmit", client: "c-b", eventID: smaller, run: "r1", pid: 200, session: "s-b"))
+
+        XCTAssertEqual(book.records["c-b"], before)
+    }
+
+    private func permutations<Element>(_ items: [Element]) -> [[Element]] {
+        guard items.count > 1 else { return [items] }
+        return items.indices.flatMap { index -> [[Element]] in
+            var rest = items
+            let head = rest.remove(at: index)
+            return permutations(rest).map { [head] + $0 }
+        }
+    }
+
+    func test_display_noOpenRecord_shownClientIsTheSameForEveryDeliveryOrder() {
+        let startOfA = MomongaEventIDs.next()
+        let startOfB = MomongaEventIDs.next()
+        let endOfA = MomongaEventIDs.next()
+        let lateStopOfB = MomongaEventIDs.next()
+        let events = [
+            momongaEvent("SessionStart", client: "c-a", eventID: startOfA, pid: 1, session: "s-a"),
+            momongaEvent("SessionStart", client: "c-b", eventID: startOfB, pid: 2, session: "s-b"),
+            momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, pid: 1, session: "s-a"),
+            momongaEvent("Stop", client: "c-b", eventID: lateStopOfB, run: "r1", pid: 2, session: "s-b"),
+        ]
+        let orders = permutations(events)
+        XCTAssertEqual(orders.count, 24)
+
+        for (index, order) in orders.enumerated() {
+            setUp()
+            procs.spawn(1, at: MomongaTestTime.at(0))
+
+            order.forEach(receive)
+
+            XCTAssertTrue(book.records.values.allSatisfy { $0.ending != .open }, "order \(index)")
+            XCTAssertEqual(book.records["c-b"]?.lastEventID, lateStopOfB, "order \(index)")
+            XCTAssertEqual(book.shownClientID, "c-b", "order \(index)")
+        }
     }
 
     func test_display_lateSessionEndWithTheSmallerEventID_doesNotTakeTheRowOver() {
