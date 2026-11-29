@@ -269,7 +269,7 @@ struct MCPRouter: Sendable {
         "receive_messages removes each message from your inbox as it returns it, so a message will not be returned again on a later call"
 
     private static let ipcSuffixParagraphs: [String] = [
-        "After each significant task, call receive_messages to check for messages from other peers; \(receiveMessagesOnceNotice), so reply via send_message as soon as you receive one.",
+        "After each significant task, call receive_messages to check for messages from other peers. \(receiveMessagesOnceNotice); reply via send_message as soon as you receive one.",
         "Use list_peers to find other peers and broadcast for announcements to all of them.",
     ]
 
