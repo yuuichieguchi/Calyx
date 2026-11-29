@@ -172,6 +172,9 @@ class SurfaceView: NSView {
     }
 
     isolated deinit {
+        // The ghostty surface's userdata is an unretained pointer to this view, so the surface must be
+        // freed synchronously here; deferring it lets a queued action dereference a freed view.
+        surfaceController?.freeSurface()
         smoothScrollResetTimer?.invalidate()
         virtualMomentumTimer?.invalidate()
         if let obs = smoothScrollSettingObserver {
