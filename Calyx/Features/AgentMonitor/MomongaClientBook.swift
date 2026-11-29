@@ -30,7 +30,7 @@ struct MomongaClientRecord: Sendable, Equatable {
     var currentToolName: String?
     var currentToolSummary: String?
     var lastEventAt: Date
-    var touchOrder: Int = 0
+    var lastEventID: String?
     var blockedSince: Date?
 }
 
@@ -38,13 +38,12 @@ struct MomongaClientBook: Sendable, Equatable {
     typealias Liveness = (pid_t) -> Int64?
 
     private(set) var records: [String: MomongaClientRecord] = [:]
-    private var touchCount = 0
 
     private static let runFinalizingEventNames: Set<String> = ["StopFailure", "StopCancelled"]
     private static let childEndingEventNames: Set<String> = ["SubagentStop", "SessionEnd"]
 
     mutating func receive(_ event: AgentEvent, now: Date, liveness: Liveness) {
-        guard let clientID = event.clientID else { return }
+        guard let clientID = event.clientID, let eventID = event.eventID else { return }
         var record = records[clientID] ?? MomongaClientRecord(clientID: clientID, lastEventAt: now)
 
         if isIgnored(event, by: record, liveness: liveness) {
@@ -57,6 +56,7 @@ struct MomongaClientBook: Sendable, Equatable {
         }
 
         if record.ending == .soft { record.ending = .open }
+        record.lastEventID = Self.laterEventID(record.lastEventID, eventID)
         adoptPID(of: event, into: &record, liveness: liveness)
 
         if event.agentID == nil, event.hookEventName == "SessionStart" {
@@ -87,9 +87,7 @@ struct MomongaClientBook: Sendable, Equatable {
     }
 
     mutating func paneExited(liveness: Liveness) {
-        for (clientID, record) in records where record.ending != .final && isDead(record, liveness: liveness) {
-            records[clientID] = ended(record, as: .final)
-        }
+        endDeadClients(where: { $0 != .final }, as: .final, liveness: liveness)
     }
 
     var shownClientID: String? {
@@ -98,10 +96,18 @@ struct MomongaClientBook: Sendable, Equatable {
             return newest.clientID
         }
         return records.values.max(by: { lhs, rhs in
-            lhs.touchOrder == rhs.touchOrder
-                ? Self.idOrder(lhs.clientID, rhs.clientID)
-                : lhs.touchOrder < rhs.touchOrder
+            let left = lhs.lastEventID?.lowercased()
+            let right = rhs.lastEventID?.lowercased()
+            guard left != right else { return Self.idOrder(lhs.clientID, rhs.clientID) }
+            guard let left else { return true }
+            guard let right else { return false }
+            return left < right
         })?.clientID
+    }
+
+    private static func laterEventID(_ current: String?, _ candidate: String) -> String {
+        guard let current, current.lowercased() >= candidate.lowercased() else { return candidate }
+        return current
     }
 
     func row(surfaceID: UUID) -> AgentEntry? {
@@ -168,7 +174,7 @@ struct MomongaClientBook: Sendable, Equatable {
         record.startedAt = event.clientStartedAt
     }
 
-    private mutating func applyRunEvent(_ event: AgentEvent, to record: inout MomongaClientRecord, now: Date) {
+    private func applyRunEvent(_ event: AgentEvent, to record: inout MomongaClientRecord, now: Date) {
         let eventRun = event.runID?.lowercased()
         let currentRun = record.runID?.lowercased()
         let effectiveRun = eventRun ?? currentRun
@@ -260,9 +266,7 @@ struct MomongaClientBook: Sendable, Equatable {
         record.children[agentID] = child
     }
 
-    private mutating func touch(_ record: inout MomongaClientRecord, with event: AgentEvent, now: Date) {
-        touchCount += 1
-        record.touchOrder = touchCount
+    private func touch(_ record: inout MomongaClientRecord, with event: AgentEvent, now: Date) {
         record.lastEventAt = now
         guard event.agentID == nil else { return }
         if record.sessionID == nil { record.sessionID = event.sessionID }
@@ -271,8 +275,19 @@ struct MomongaClientBook: Sendable, Equatable {
     }
 
     private mutating func endDeadClientsSoftly(liveness: Liveness) {
-        for (clientID, record) in records where record.ending == .open && isDead(record, liveness: liveness) {
-            records[clientID] = ended(record, as: .soft)
+        endDeadClients(where: { $0 == .open }, as: .soft, liveness: liveness)
+    }
+
+    private mutating func endDeadClients(
+        where isEndable: (MomongaClientRecord.Ending) -> Bool,
+        as ending: MomongaClientRecord.Ending,
+        liveness: Liveness
+    ) {
+        let dying = records.values
+            .filter { isEndable($0.ending) && isDead($0, liveness: liveness) }
+            .sorted { Self.idOrder($0.clientID, $1.clientID) }
+        for record in dying {
+            records[record.clientID] = ended(record, as: ending)
         }
     }
 

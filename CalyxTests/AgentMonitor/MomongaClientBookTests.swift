@@ -42,9 +42,23 @@ enum MomongaTestTime {
     }
 }
 
+final class MomongaEventIDs: @unchecked Sendable {
+    private static let shared = MomongaEventIDs()
+    private let lock = NSLock()
+    private var counter: UInt64 = 0
+
+    static func next() -> String {
+        shared.lock.lock()
+        defer { shared.lock.unlock() }
+        shared.counter += 1
+        return String(format: "019ac3f0-0000-7000-8000-%012llx", shared.counter)
+    }
+}
+
 func momongaEvent(
     _ name: String,
     client: String?,
+    eventID: String? = MomongaEventIDs.next(),
     run: String? = nil,
     pid: pid_t? = nil,
     startedAt: String? = nil,
@@ -59,7 +73,8 @@ func momongaEvent(
     AgentEvent(
         hookEventName: name, sessionID: session, cwd: cwd, message: nil,
         agentID: agent, toolName: tool, toolSummary: toolSummary, editedFilePaths: editedFilePaths,
-        clientID: client, runID: run, clientPID: pid, clientStartedAt: startedAt, projectDir: projectDir
+        clientID: client, runID: run, clientPID: pid, clientStartedAt: startedAt, projectDir: projectDir,
+        eventID: eventID
     )
 }
 
@@ -228,7 +243,6 @@ final class MomongaClientBookTests: XCTestCase {
             XCTAssertEqual(after?.currentToolSummary, "ls", name)
             XCTAssertEqual(after?.endedRunIDs, ["r2"], name)
             XCTAssertEqual(after?.lastEventAt, before?.lastEventAt, name)
-            XCTAssertEqual(after?.touchOrder, before?.touchOrder, name)
             XCTAssertEqual(after?.blockedSince, before?.blockedSince, name)
 
             receive(momongaEvent("PreToolUse", client: "c-a", run: "r1", pid: 100, tool: "Read"))
@@ -274,7 +288,6 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(book.records["c-a"]?.state, .idle)
         XCTAssertNil(book.records["c-a"]?.runID)
         XCTAssertEqual(book.records["c-a"]?.endedRunIDs, ["r1"])
-        XCTAssertEqual(book.records["c-a"]?.touchOrder, before?.touchOrder)
         XCTAssertEqual(book.records["c-a"]?.lastEventAt, before?.lastEventAt)
 
         receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r2", pid: 100))
@@ -768,7 +781,7 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(row?.sessionID, "s-upper")
     }
 
-    func test_display_whenNothingIsOpen_showsTheMostRecentlyTouchedRecord() {
+    func test_display_whenNothingIsOpen_showsTheRecordWithTheLargestLastEventID() {
         startClient("c-b", pid: 200, session: "s-b")
         startClient("c-a", pid: 100, session: "s-a")
         receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
@@ -779,29 +792,265 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(row?.state, .done)
     }
 
-    func test_display_softEndingBySweep_doesNotCountAsTouchingTheRecord() {
+    func test_display_softEndingBySweep_keepsLastEventID_andDoesNotTakeTheRowOver() {
         startClient("c-b", pid: 200, session: "s-b")
         startClient("c-a", pid: 100, session: "s-a")
         receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        let lastOfA = book.records["c-a"]?.lastEventID
         receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
         procs.kill(100)
 
         sweep()
 
         XCTAssertEqual(book.records["c-a"]?.ending, .soft)
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, lastOfA)
         XCTAssertEqual(book.shownClientID, "c-b")
         XCTAssertEqual(row?.sessionID, "s-b")
     }
 
-    func test_display_ignoredEventDoesNotCountAsTouchingTheRecord() {
+    func test_display_suspendedClientResumedAndKilledAfterANestedClientsExit_showsTheKilledClientsSession() {
+        startClient("c-a", pid: 100, session: "502d32")
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "502d32"))
+        receive(momongaEvent("Stop", client: "c-a", run: "r1", pid: 100, session: "502d32"))
+        startClient("c-b", pid: 200, session: "003667")
+        receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "003667"))
+        procs.kill(200)
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r2", pid: 100, session: "502d32"))
+        XCTAssertEqual(book.shownClientID, "c-a", "precondition: the resumed client is open and shown")
+
+        procs.kill(100)
+        sweep()
+
+        XCTAssertEqual(book.records["c-a"]?.ending, .soft)
+        XCTAssertEqual(book.records["c-b"]?.ending, .final)
+        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(row?.sessionID, "502d32")
+    }
+
+    func test_display_finalEndByPaneExit_keepsLastEventID_andTheLaterSessionEndStaysShown() {
+        startClient("c-b", pid: 200, session: "s-b")
+        startClient("c-a", pid: 100, session: "s-a")
+        receive(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "s-a"))
+        let lastOfB = book.records["c-b"]?.lastEventID
+        procs.kill(100)
+        procs.kill(200)
+
+        paneExit()
+
+        XCTAssertEqual(book.records["c-b"]?.ending, .final)
+        XCTAssertEqual(book.records["c-b"]?.lastEventID, lastOfB)
+        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(row?.sessionID, "s-a")
+    }
+
+    private func twoOpenClientsLastRecordingTheSmallerClientID(insertingLargerFirst: Bool) {
+        if insertingLargerFirst {
+            startClient("c-b", pid: 200, session: "s-b")
+            startClient("c-a", pid: 100, session: "s-a")
+        } else {
+            startClient("c-a", pid: 100, session: "s-a")
+            startClient("c-b", pid: 200, session: "s-b")
+        }
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        procs.kill(100)
+        procs.kill(200)
+    }
+
+    func test_display_twoClientsSoftEndedInOneSweep_showsTheLargerLastEventID_notTheLargerClientID() {
+        for insertingLargerFirst in [true, false] {
+            setUp()
+            twoOpenClientsLastRecordingTheSmallerClientID(insertingLargerFirst: insertingLargerFirst)
+
+            sweep()
+
+            XCTAssertEqual(book.records["c-a"]?.ending, .soft)
+            XCTAssertEqual(book.records["c-b"]?.ending, .soft)
+            XCTAssertEqual(book.shownClientID, "c-a", "insertingLargerFirst: \(insertingLargerFirst)")
+            XCTAssertEqual(row?.sessionID, "s-a", "insertingLargerFirst: \(insertingLargerFirst)")
+        }
+    }
+
+    func test_display_twoClientsFinallyEndedInOnePaneExit_showsTheLargerLastEventID_notTheLargerClientID() {
+        for insertingLargerFirst in [true, false] {
+            setUp()
+            twoOpenClientsLastRecordingTheSmallerClientID(insertingLargerFirst: insertingLargerFirst)
+
+            paneExit()
+
+            XCTAssertEqual(book.records["c-a"]?.ending, .final)
+            XCTAssertEqual(book.records["c-b"]?.ending, .final)
+            XCTAssertEqual(book.shownClientID, "c-a", "insertingLargerFirst: \(insertingLargerFirst)")
+            XCTAssertEqual(row?.sessionID, "s-a", "insertingLargerFirst: \(insertingLargerFirst)")
+        }
+    }
+
+    func test_display_whileAnyRecordIsOpen_showsTheLargestOpenIDOrder_evenAfterAnotherRecordEnds() {
+        startClient("c-a", pid: 100, session: "s-a")
+        startClient("c-c", pid: 300, session: "s-c")
+        startClient("c-b", pid: 200, session: "s-b")
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r1", pid: 100, session: "s-a"))
+        procs.kill(300)
+
+        sweep()
+
+        XCTAssertEqual(book.records["c-c"]?.ending, .soft)
+        XCTAssertEqual(book.shownClientID, "c-b")
+        XCTAssertEqual(row?.sessionID, "s-b")
+    }
+
+    func test_display_ignoredEventDoesNotChangeLastEventID() {
         startClient("c-b", pid: 200, session: "s-b")
         receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "s-b"))
+        let lastOfB = book.records["c-b"]?.lastEventID
         startClient("c-a", pid: 100, session: "s-a")
         receive(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "s-a"))
 
         receive(momongaEvent("UserPromptSubmit", client: "c-b", run: "r1", pid: 200, session: "s-b"))
 
+        XCTAssertEqual(book.records["c-b"]?.lastEventID, lastOfB)
         XCTAssertEqual(book.shownClientID, "c-a")
+    }
+
+    func test_display_lateSessionEndWithTheSmallerEventID_doesNotTakeTheRowOver() {
+        startClient("c-z", pid: 100, session: "s-z")
+        startClient("c-a", pid: 200, session: "s-a")
+        let endOfZ = MomongaEventIDs.next()
+        let endOfA = MomongaEventIDs.next()
+        procs.kill(100)
+        procs.kill(200)
+        sweep()
+        XCTAssertEqual(book.records["c-z"]?.ending, .soft, "precondition")
+        XCTAssertEqual(book.records["c-a"]?.ending, .soft, "precondition")
+
+        receive(momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, pid: 200, session: "s-a"))
+        receive(momongaEvent("SessionEnd", client: "c-z", eventID: endOfZ, pid: 100, session: "s-z"))
+
+        XCTAssertEqual(book.records["c-z"]?.ending, .final)
+        XCTAssertEqual(book.records["c-a"]?.ending, .final)
+        XCTAssertEqual(book.records["c-z"]?.lastEventID, endOfZ)
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, endOfA)
+        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(row?.sessionID, "s-a")
+    }
+
+    func test_display_reversedArrival_followsEventIDsNotArrivalOrder() {
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        procs.spawn(200, at: MomongaTestTime.at(0))
+        let startOfZ = MomongaEventIDs.next()
+        let endOfZ = MomongaEventIDs.next()
+        let startOfA = MomongaEventIDs.next()
+        let endOfA = MomongaEventIDs.next()
+
+        receive(momongaEvent("SessionStart", client: "c-a", eventID: startOfA, pid: 200, session: "s-a"))
+        receive(momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, pid: 200, session: "s-a"))
+        receive(momongaEvent("SessionStart", client: "c-z", eventID: startOfZ, pid: 100, session: "s-z"))
+        receive(momongaEvent("SessionEnd", client: "c-z", eventID: endOfZ, pid: 100, session: "s-z"))
+
+        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(row?.sessionID, "s-a")
+    }
+
+    func test_eventWithoutEventID_createsNoRecord() {
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        receive(momongaEvent("SessionStart", client: "c-a", eventID: nil, pid: 100, session: "s1"))
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", eventID: nil, run: "r1", pid: 100, session: "s1"))
+
+        XCTAssertTrue(book.records.isEmpty)
+        XCTAssertNil(row)
+    }
+
+    func test_eventWithoutEventID_leavesAnExistingRecordUnchanged() {
+        startClient("c-a", pid: 100, session: "s1")
+        let before = book.records["c-a"]
+
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", eventID: nil, run: "r1", pid: 100, session: "s1"))
+
+        XCTAssertEqual(book.records["c-a"], before)
+        XCTAssertEqual(row?.state, .idle)
+    }
+
+    func test_lastEventID_isTheAcceptedEventsID_keptAsGiven() {
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        receive(momongaEvent("SessionStart", client: "c-a", eventID: "019ac3f0-0000-7000-8000-ffffffffff01", pid: 100))
+
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, "019ac3f0-0000-7000-8000-ffffffffff01")
+    }
+
+    func test_lastEventID_isTheMaximum_evenWhenASmallerIDArrivesLater() {
+        startClient("c-a", pid: 100, session: "s1")
+        let smaller = MomongaEventIDs.next()
+        let larger = MomongaEventIDs.next()
+
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", eventID: larger, run: "r1", pid: 100, session: "s1"))
+        receive(momongaEvent("PreToolUse", client: "c-a", eventID: smaller, run: "r1", pid: 100, session: "s1", tool: "Bash"))
+
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, larger)
+    }
+
+    func test_lastEventID_risesForAnOlderRunsEventThatTheRunRulesDrop() {
+        startClient("c-a", pid: 100, session: "s1")
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", run: "r2", pid: 100, session: "s1"))
+        let dropped = MomongaEventIDs.next()
+
+        receive(momongaEvent("PreToolUse", client: "c-a", eventID: dropped, run: "r1", pid: 100, session: "s1", tool: "Bash"))
+
+        XCTAssertEqual(book.records["c-a"]?.runID, "r2")
+        XCTAssertNil(book.records["c-a"]?.currentToolName)
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, dropped)
+    }
+
+    func test_lastEventID_comparesLowercased() {
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        receive(momongaEvent("SessionStart", client: "c-a", eventID: "019ac3f0-0000-7000-8000-00000000000B", pid: 100))
+        receive(momongaEvent("UserPromptSubmit", client: "c-a", eventID: "019ac3f0-0000-7000-8000-00000000000a", run: "r1", pid: 100))
+
+        XCTAssertEqual(book.records["c-a"]?.lastEventID, "019ac3f0-0000-7000-8000-00000000000B")
+    }
+
+    func test_display_noOpenRecord_comparesLastEventIDsLowercased() {
+        procs.spawn(100, at: MomongaTestTime.at(0))
+        procs.spawn(200, at: MomongaTestTime.at(0))
+        receive(momongaEvent("SessionStart", client: "c-z", eventID: "019ac3f0-0000-7000-8000-00000000000a", pid: 100, session: "s-z"))
+        receive(momongaEvent("SessionStart", client: "c-a", eventID: "019ac3f0-0000-7000-8000-00000000000B", pid: 200, session: "s-a"))
+        procs.kill(100)
+        procs.kill(200)
+
+        sweep()
+
+        XCTAssertEqual(book.shownClientID, "c-a")
+    }
+
+    func test_display_suspendedClientSoftEndedThenItsOwnSessionEndArrivesLast_showsIt() {
+        startClient("c-a", pid: 100, session: "502d32")
+        receive(momongaEvent("Stop", client: "c-a", run: "r1", pid: 100, session: "502d32"))
+        startClient("c-b", pid: 200, session: "003667")
+        receive(momongaEvent("SessionEnd", client: "c-b", pid: 200, session: "003667"))
+        procs.kill(200)
+        procs.kill(100)
+        sweep()
+        XCTAssertEqual(book.records["c-a"]?.ending, .soft, "precondition")
+
+        receive(momongaEvent("SessionEnd", client: "c-a", pid: 100, session: "502d32"))
+
+        XCTAssertEqual(book.records["c-a"]?.ending, .final)
+        XCTAssertEqual(book.shownClientID, "c-a")
+        XCTAssertEqual(row?.sessionID, "502d32")
+    }
+
+    func test_display_smallerIDArrivingLaterForOneRecord_doesNotTakeTheRowOver() {
+        startClient("c-z", pid: 100, session: "s-z")
+        startClient("c-a", pid: 200, session: "s-a")
+        let lateOfZ = MomongaEventIDs.next()
+        let endOfA = MomongaEventIDs.next()
+        let endOfZ = MomongaEventIDs.next()
+        receive(momongaEvent("SessionEnd", client: "c-z", eventID: endOfZ, pid: 100, session: "s-z"))
+        receive(momongaEvent("SessionEnd", client: "c-a", eventID: endOfA, pid: 200, session: "s-a"))
+        XCTAssertEqual(book.shownClientID, "c-z", "precondition")
+
+        receive(momongaEvent("Stop", client: "c-z", eventID: lateOfZ, run: "r1", pid: 100, session: "s-z"))
+
+        XCTAssertEqual(book.records["c-z"]?.lastEventID, endOfZ)
+        XCTAssertEqual(book.shownClientID, "c-z")
     }
 
     func test_emptyBook_hasNoRowAndNoChildren() {
@@ -916,7 +1165,7 @@ final class MomongaClientBookTests: XCTestCase {
 
         XCTAssertEqual(book.records["c-a"]?.ending, .soft)
         XCTAssertEqual(book.records["c-b"]?.ending, .soft)
-        XCTAssertEqual(book.shownClientID, "c-b", "the demotion must not count as a touch of c-a")
+        XCTAssertEqual(book.shownClientID, "c-b", "c-b holds the larger lastEventID")
     }
 
     func test_staleSweep_workingAtExactly15Minutes_staysWorking_andPastItBecomesIdle() {
@@ -980,9 +1229,9 @@ final class MomongaClientBookTests: XCTestCase {
     func test_raceWindow_parentPreToolUseWithin1_5s_keepsBlockedAndTool_butAcceptsTheRest() {
         procs.spawn(100, at: MomongaTestTime.at(0))
         blockClientA(at: 10)
-        let touchBefore = book.records["c-a"]?.touchOrder ?? 0
+        let heldEventID = MomongaEventIDs.next()
 
-        receive(momongaEvent("PreToolUse", client: "c-a", run: "r2", pid: 100, session: "s-a", tool: "Bash", toolSummary: "ls"), at: 11.4)
+        receive(momongaEvent("PreToolUse", client: "c-a", eventID: heldEventID, run: "r2", pid: 100, session: "s-a", tool: "Bash", toolSummary: "ls"), at: 11.4)
 
         let record = book.records["c-a"]
         XCTAssertEqual(record?.state, .blocked)
@@ -991,7 +1240,7 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(record?.pid, 100)
         XCTAssertEqual(record?.runID, "r2")
         XCTAssertEqual(record?.lastEventAt, MomongaTestTime.at(11.4))
-        XCTAssertGreaterThan(record?.touchOrder ?? 0, touchBefore)
+        XCTAssertEqual(record?.lastEventID, heldEventID)
         XCTAssertEqual(record?.blockedSince, MomongaTestTime.at(10))
     }
 
@@ -1051,30 +1300,5 @@ final class MomongaClientBookTests: XCTestCase {
         XCTAssertEqual(book.records["c-b"]?.state, .working)
         XCTAssertEqual(book.records["c-b"]?.currentToolName, "Bash")
         XCTAssertEqual(book.records["c-a"]?.state, .blocked)
-    }
-
-    private func untouchedDeadClient(_ id: String, pid: pid_t) {
-        receive(momongaEvent("StopFailure", client: id, run: "r1", pid: pid,
-                             startedAt: MomongaTestTime.startedAtText))
-    }
-
-    func test_shown_noOpenClient_equalTouchOrder_tieBreaksByLowercasedID() {
-        untouchedDeadClient("a", pid: 1)
-        untouchedDeadClient("B", pid: 2)
-        paneExit()
-        XCTAssertEqual(book.records.values.filter { $0.ending == .open }.count, 0)
-        XCTAssertEqual(book.records["a"]?.touchOrder, 0)
-        XCTAssertEqual(book.records["B"]?.touchOrder, 0)
-        XCTAssertEqual(book.shownClientID, "B")
-    }
-
-    func test_shown_noOpenClient_equalTouchOrder_idsDifferingOnlyInCase_tieBreaksByRawID() {
-        untouchedDeadClient("a", pid: 1)
-        untouchedDeadClient("A", pid: 2)
-        paneExit()
-        XCTAssertEqual(book.records.values.filter { $0.ending == .open }.count, 0)
-        XCTAssertEqual(book.records["a"]?.touchOrder, 0)
-        XCTAssertEqual(book.records["A"]?.touchOrder, 0)
-        XCTAssertEqual(book.shownClientID, "a")
     }
 }

@@ -10,7 +10,8 @@ private enum Dialect: CaseIterable, CustomStringConvertible {
     func payload(_ event: String, session: String = "s1", tool: String? = nil, child: String? = nil) -> String {
         switch self {
         case .momonga:
-            var fields = ["\"hook_event_name\":\"\(event)\"", "\"session_id\":\"\(session)\"", "\"client_id\":\"c-\(session)\""]
+            var fields = ["\"hook_event_name\":\"\(event)\"", "\"session_id\":\"\(session)\"", "\"client_id\":\"c-\(session)\"",
+                          "\"event_id\":\"\(MomongaEventIDs.next())\""]
             if event != "SessionStart", event != "SessionEnd" { fields.append("\"run_id\":\"r1\"") }
             if let tool { fields.append("\"tool_name\":\"\(tool)\"") }
             if let child { fields.append("\"agent_id\":\"\(child)\"") }

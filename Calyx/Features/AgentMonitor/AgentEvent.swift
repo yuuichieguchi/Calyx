@@ -210,6 +210,7 @@ struct AgentEvent: Sendable, Equatable {
     var clientPID: Int32? = nil
     var clientStartedAt: String? = nil
     var projectDir: String? = nil
+    var eventID: String? = nil
 
     /// Whether this event fired inside a subagent rather than the main
     /// thread. The ONLY subagent predicate in the codebase: `agentType`
@@ -259,7 +260,8 @@ struct AgentEvent: Sendable, Equatable {
             runID: nonEmptyString(object["run_id"]),
             clientPID: clientPID(object["client_pid"]),
             clientStartedAt: nonEmptyString(object["client_started_at"]),
-            projectDir: nonEmptyString(object["project_dir"])
+            projectDir: nonEmptyString(object["project_dir"]),
+            eventID: nonEmptyString(object["event_id"])
         )
     }
 
