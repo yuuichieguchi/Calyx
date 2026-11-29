@@ -817,10 +817,10 @@ final class MCPProtocolTests: XCTestCase {
                       "include_git's description must state its default: \(includeGitDescription)")
     }
 
-    /// Exactly one added sentence in a Cockpit paragraph: the paragraph
-    /// count stays 9 without a peer (intro, register_peer guidance, 7
-    /// common paragraphs) and 10 with one, and the only paragraph naming
-    /// agent_status is the ungated pane-discovery one.
+    /// The default text has 9 paragraphs without a peer and 10 with one, the
+    /// only paragraph naming agent_status is the ungated one starting "Use
+    /// pane_list, agent_status, pane_split and tab_create", and the gated
+    /// pane_run / pane_send_keys / palette_execute paragraph does not name it.
     func test_instructions_cockpitParagraph_mentionsAgentStatus_paragraphCountUnchanged() throws {
         let plain = MCPRouter.instructions.components(separatedBy: "\n\n")
         XCTAssertEqual(plain.count, 9)

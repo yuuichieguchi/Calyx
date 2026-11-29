@@ -207,12 +207,10 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
         XCTAssertEqual(usageParagraphs(registered).count, 1, registered)
         XCTAssertEqual(usageParagraphs(plain), usageParagraphs(registered))
         XCTAssertEqual(usageParagraphs(MCPRouter.instructions).count, 1)
-        // The paragraph is about the usage_* surface as a whole.
-        XCTAssertTrue(usageParagraphs(plain).first?.contains("usage_") == true)
     }
 
-    // R5b: the paragraph is the contract's exact text, and nothing of the
-    // transcript-based version 1 remains in it.
+    // R5b: the paragraph is exactly the one-sentence usage_report text, and
+    // nothing of the transcript-based version 1 remains in it.
     func test_instructions_usageParagraph_isTheContractsText() throws {
         let paragraph = try XCTUnwrap(usageParagraphs(MCPRouter.instructions).first)
         let lowered = paragraph.lowercased()

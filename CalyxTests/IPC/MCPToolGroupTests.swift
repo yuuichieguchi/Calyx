@@ -217,7 +217,7 @@ final class MCPToolGroupRouterTests: XCTestCase {
             XCTAssertTrue(has(p, "lsp_*"), "\(group)")
             XCTAssertFalse(has(p, "terminal_*"), "\(group)")
             XCTAssertFalse(has(p, "pane_list"), "\(group)")
-            XCTAssertFalse(has(p, "usage_*"), "\(group)")
+            XCTAssertFalse(has(p, "usage_report"), "\(group)")
         }
     }
 
