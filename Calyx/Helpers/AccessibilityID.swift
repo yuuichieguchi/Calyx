@@ -168,6 +168,7 @@ enum AccessibilityID {
         static let agentIPCRefreshButton = "calyx.settings.agents.agentIPCRefreshButton"
         static let agentIPCStatusLabel = "calyx.settings.agents.agentIPCStatusLabel"
         static let ipcWakeSwitch = "calyx.settings.agents.ipcWakeSwitch"
+        static func mcpToolGroupCheckbox(_ group: String) -> String { "calyx.settings.agents.mcpToolGroup.\(group)" }
         static let usageTrackingSwitch = "calyx.settings.agents.usageTrackingSwitch"
         static let usageTrackingStatusLabel = "calyx.settings.agents.usageTrackingStatusLabel"
     }

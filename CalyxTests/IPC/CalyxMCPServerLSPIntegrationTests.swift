@@ -212,6 +212,7 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
 
     private var server: CalyxMCPServer!
     private let testToken = "lsp-integration-token"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerLSPIntegrationTests"
     private let workspace = URL(fileURLWithPath: "/tmp/calyx-lsp-integration")
     private let fileURI = "file:///tmp/calyx-lsp-integration/main.ts"
 
@@ -229,6 +230,7 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).path
         server = CalyxMCPServer(agentEndpointDirectory: agentEndpointDir)
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
     }
 
     override func tearDown() {
@@ -238,6 +240,7 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         super.tearDown()
     }
 
@@ -468,6 +471,7 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
 
     // 4. tools/list response surfaces the LSP tools.
     func test_mcpRouter_buildToolsListResponse_includesLSPTools() async throws {
+        MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         let data = makeRequest(method: "tools/list")
         let (statusCode, body) = await server.handleJSONRPC(data: data, authToken: testToken)
         XCTAssertEqual(statusCode, 200)

@@ -215,6 +215,26 @@ The same server exposes cockpit tools that control Calyx (`pane_list`, `pane_spl
 
 To disable, turn the switch off. Calyx removes its own entries and hooks, deletes the files it owns outright, and leaves a shared file that ends up empty in place. The hook scripts under `~/Library/Application Support/Calyx/bin/` are left in place.
 
+### MCP tool groups
+
+`calyx-ipc` advertises only the tool groups that are turned on, and its connection instructions describe only those groups. Turn groups on or off under Settings -> Agents -> **MCP Tool Groups**; a change applies from an agent's next connection or tool list. Calling a tool whose group is off returns an error naming the group; inside `lsp_batch`, each entry whose tool's group is off is skipped and reports that same error in its own result.
+
+| Group | Default | Tools |
+|---|---|---|
+| `ipc` | On | Peer messaging: `register_peer`, `list_peers`, `send_message`, `broadcast`, `receive_messages`, `get_peer_status` (6) |
+| `terminal` | On | Command log: `terminal_list_commands`, `terminal_read_output`, `terminal_await_command` (3) |
+| `cockpit` | On | Panes, tabs, agent status and approval-gated commands (7) |
+| `usage` | On | `usage_report` (1) |
+| `lspBasic` | On | Hover, definition, references, diagnostics, document/workspace symbols, rename (8) |
+| `lspSetup` | On | Server installation, session status/warmup/shutdown, capabilities (7) |
+| `lspNavigation` | Off | Declaration, type definition, implementation, highlights, call/type hierarchies, moniker (11) |
+| `lspInfo` | Off | Signature help, inlay hints, inline values, code lenses (6) |
+| `lspEditing` | Off | Completion, code actions, formatting, linked editing ranges (8) |
+| `lspPresentation` | Off | Folding/selection ranges, semantic tokens, document links, colors (9) |
+| `lspWorkspace` | Off | Workspace symbol resolve, diagnostic pull, commands, edits, configuration, file operations (12) |
+| `lspNotebook` | Off | Notebook open/change/close (3) |
+| `lspComposite` | Off | `lsp_batch`, `lsp_hover_bundle`, `lsp_symbol_walk`, cross-workspace symbol/definition, diagnostics diff (6) |
+
 ## LSP Proxy MCP
 
 Calyx can expose language server features to CLI AI agents through the same MCP server used by AI Agent IPC. Agents can call tools such as `lsp_hover`, `lsp_definition`, `lsp_references`, `lsp_rename`, and `lsp_diagnostics` to get symbol-aware results from TypeScript, Python, Rust, Go, Swift, and other language servers instead of relying on grep.

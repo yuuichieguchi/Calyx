@@ -26,6 +26,7 @@ final class CalyxMCPServerTests: XCTestCase {
 
     private var server: CalyxMCPServer!
     private let testToken = "test-token-12345"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerTests"
 
     /// Test-isolated `agent-endpoint.json` directory, passed to every
     /// `CalyxMCPServer` instance in this suite, including the ad-hoc
@@ -49,6 +50,7 @@ final class CalyxMCPServerTests: XCTestCase {
         server.agentRegistry = AgentRegistry()
         // Direct token set for testing, bypassing start() / NWListener
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
     }
 
     override func tearDown() {
@@ -58,6 +60,7 @@ final class CalyxMCPServerTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         super.tearDown()
     }
 
@@ -241,6 +244,7 @@ final class CalyxMCPServerTests: XCTestCase {
 
     // 5. "tools/list" → result with the IPC + LSP + terminal_* + Cockpit + usage_* tool surface (6 + 70 + 3 + 7 + 1 = 87)
     func test_handleJSONRPC_toolsList_returnsAllTools() async throws {
+        MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         // Arrange
         let data = makeRequest(method: "tools/list")
 

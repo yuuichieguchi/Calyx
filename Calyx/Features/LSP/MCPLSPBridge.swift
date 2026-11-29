@@ -4158,16 +4158,20 @@ enum BatchTool: MCPLSPTool {
         var entries: [BatchResponseEntry] = []
         entries.reserveCapacity(requests.count)
         for request in requests {
-            // Reject nested `lsp_batch` entries: allowing them turns a single
-            // outer dispatch into an exponential fan-out (e.g. 100x100x100 =>
-            // 1M inner dispatches), pins the @MainActor-isolated bridge, and
-            // is a trivial DoS vector. Surface the rejection as a per-entry
-            // error so peer entries still execute normally.
             if request.tool == BatchTool.name {
                 entries.append(
                     BatchResponseEntry(
                         tool: request.tool,
                         error: "nested lsp_batch is not allowed"
+                    )
+                )
+                continue
+            }
+            if let group = MCPToolGroup.group(forTool: request.tool), !MCPToolGroupSettings.isEnabled(group) {
+                entries.append(
+                    BatchResponseEntry(
+                        tool: request.tool,
+                        error: MCPToolGroup.disabledToolMessage(tool: request.tool, group: group)
                     )
                 )
                 continue

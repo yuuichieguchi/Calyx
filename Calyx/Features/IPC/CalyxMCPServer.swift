@@ -2271,11 +2271,13 @@ final class CalyxMCPServer {
                     agentRegistry.handleMCPConnection(surfaceID: surfaceID, kind: agentKind)
                 }
             }
-            let resp = MCPRouter.buildInitializeResponse(id: requestId, peerID: peerID)
+            let resp = MCPRouter.buildInitializeResponse(
+                id: requestId, peerID: peerID, enabledGroups: Set(MCPToolGroupSettings.enabledGroups))
             return (200, encode(resp))
 
         case "tools/list":
-            let resp = MCPRouter.buildToolsListResponse(id: requestId)
+            let resp = MCPRouter.buildToolsListResponse(
+                id: requestId, enabledGroups: Set(MCPToolGroupSettings.enabledGroups))
             return (200, encode(resp))
 
         case "notifications/initialized":
@@ -2304,6 +2306,10 @@ final class CalyxMCPServer {
 
         guard let toolName = extractString(params, "name") else {
             return toolError(id: id, text: "Missing tool name")
+        }
+
+        if let group = MCPToolGroup.group(forTool: toolName), !MCPToolGroupSettings.isEnabled(group) {
+            return toolError(id: id, text: MCPToolGroup.disabledToolMessage(tool: toolName, group: group))
         }
 
         let response = await dispatchToolCall(id: id, toolName: toolName, params: params, surfaceID: surfaceID)

@@ -563,14 +563,36 @@ class SettingsWindowController: NSWindowController {
         agentIPCStatusLabel.font = SettingsLayout.statusFont
         agentIPCStatusLabel.preferredMaxLayoutWidth = SettingsLayout.contentWidth
 
-        let column = SettingsLayout.column([
+        let ipcViews: [NSView] = [
             controlRow(label: "Enable AI Agent IPC", control: agentIPCSwitch),
             agentIPCStatusLabel,
             SettingsLayout.buttonRow([agentIPCRefreshButton]),
-        ])
+            SettingsLayout.sectionTitleLabel("MCP Tool Groups"),
+            SettingsLabelFactory.descriptionLabel(
+                "Tools advertised to agents over calyx-ipc. Applies from an agent's next connection or tool list."
+            ),
+        ]
+        let column = SettingsLayout.column(ipcViews + MCPToolGroup.allCases.map(mcpToolGroupCheckbox(for:)))
 
         updateAgentIPCRow()
         return column
+    }
+
+    private func mcpToolGroupCheckbox(for group: MCPToolGroup) -> NSView {
+        let checkbox = NSButton(
+            checkboxWithTitle: "\(group.displayName) (\(group.toolNames.count))",
+            target: self,
+            action: #selector(mcpToolGroupDidChange(_:))
+        )
+        checkbox.identifier = NSUserInterfaceItemIdentifier(group.rawValue)
+        checkbox.setAccessibilityIdentifier(AccessibilityID.Settings.mcpToolGroupCheckbox(group.rawValue))
+        checkbox.state = MCPToolGroupSettings.isEnabled(group) ? .on : .off
+        return checkbox
+    }
+
+    @objc private func mcpToolGroupDidChange(_ sender: NSButton) {
+        guard let rawValue = sender.identifier?.rawValue, let group = MCPToolGroup(rawValue: rawValue) else { return }
+        MCPToolGroupSettings.setEnabled(sender.state == .on, for: group)
     }
 
     private func agentResumeRow() -> NSView {

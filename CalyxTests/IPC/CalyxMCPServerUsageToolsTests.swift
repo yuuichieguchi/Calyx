@@ -72,6 +72,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
     private var probe: UsageBridgeProbe!
     private var agentEndpointDir: String!
     private let testToken = "test-token-usage-tools"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerUsageToolsTests"
 
     override func setUp() async throws {
         try await super.setUp()
@@ -80,6 +81,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
         server = CalyxMCPServer(agentEndpointDirectory: agentEndpointDir)
         server.agentRegistry = AgentRegistry()
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
         probe = UsageBridgeProbe()
     }
 
@@ -92,6 +94,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         try await super.tearDown()
     }
 
@@ -184,7 +187,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
             XCTAssertEqual(response.statusCode, 200)
             let names = try toolNames(response.body)
             XCTAssertEqual(names.filter { $0 == "usage_report" }.count, 1)
-            XCTAssertEqual(names.count, 87)
+            XCTAssertEqual(names.count, 32)
         }
     }
 

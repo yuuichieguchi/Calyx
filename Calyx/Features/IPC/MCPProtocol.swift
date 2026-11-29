@@ -261,7 +261,7 @@ struct MCPRouter: Sendable {
     /// The delete-on-read (at-most-once) semantics of `receive_messages`:
     /// a message is removed from the inbox as it's returned, so it will
     /// not be returned again by a later call. Not `private` — shared
-    /// verbatim between `commonSuffixParagraphs` below and
+    /// verbatim between `ipcSuffixParagraphs` below and
     /// `OpenCodeConfigManager`'s managed AGENTS.md block (the two
     /// used to carry independently-authored copies of this
     /// sentence, which could silently drift out of sync), so there's
@@ -269,50 +269,86 @@ struct MCPRouter: Sendable {
     static let receiveMessagesOnceNotice =
         "receive_messages removes each message from your inbox as it returns it, so a message will not be returned again on a later call"
 
-    /// Paragraphs shared by both instructions variants, following
-    /// whichever register-peer guidance applies. Factored out so the
-    /// tool surface descriptions aren't duplicated (and liable to
-    /// drift) between the two variants.
-    private static let commonSuffixParagraphs: [String] = [
+    private static let ipcSuffixParagraphs: [String] = [
         "After completing any significant task, call receive_messages to check for messages from other peers. \(receiveMessagesOnceNotice) — process and respond via send_message as soon as you receive it.",
         "Use list_peers to discover other connected instances. Use broadcast for announcements relevant to all peers.",
-        "LSP language tools (lsp_*) are available when the LSP bridge is started. Use lsp_hover to inspect type information and documentation at a position in a file. Use lsp_definition / lsp_declaration / lsp_type_definition / lsp_implementation for navigation. Use lsp_references for finding usages. Use lsp_completion for autocomplete and lsp_workspace_symbol for cross-file symbol search. All LSP tools require workspace_root, language_id, and (most of them) file/line/column arguments.",
+    ]
+
+    private static func lspParagraph(enabledGroups: Set<MCPToolGroup>) -> String {
+        let basic = enabledGroups.contains(.lspBasic)
+        let navigation = enabledGroups.contains(.lspNavigation)
+        let editing = enabledGroups.contains(.lspEditing)
+        var sentences = ["LSP language tools (lsp_*) are available when the LSP bridge is started."]
+        if basic {
+            sentences.append("Use lsp_hover to inspect type information and documentation at a position in a file.")
+        }
+        let navigationTools = (basic ? ["lsp_definition"] : [])
+            + (navigation ? ["lsp_declaration", "lsp_type_definition", "lsp_implementation"] : [])
+        if !navigationTools.isEmpty {
+            sentences.append("Use \(navigationTools.joined(separator: " / ")) for navigation.")
+        }
+        if basic {
+            sentences.append("Use lsp_references for finding usages.")
+        }
+        switch (editing, basic) {
+        case (true, true):
+            sentences.append("Use lsp_completion for autocomplete and lsp_workspace_symbol for cross-file symbol search.")
+        case (true, false):
+            sentences.append("Use lsp_completion for autocomplete.")
+        case (false, true):
+            sentences.append("Use lsp_workspace_symbol for cross-file symbol search.")
+        case (false, false):
+            break
+        }
+        sentences.append("All LSP tools require workspace_root, language_id, and (most of them) file/line/column arguments.")
+        return sentences.joined(separator: " ")
+    }
+
+    private static let terminalParagraphs: [String] = [
         "Terminal command-history tools (terminal_*) are available when shell integration is installed (zsh and fish only, currently). Use terminal_list_commands to list the commands recorded for a surface, oldest-first, terminal_read_output to fetch a specific command's captured output, and terminal_await_command to block until a running command finishes or the timeout elapses. terminal_await_command returns {\"status\": \"timeout\"} on timeout — simply call it again to keep waiting. terminal_list_commands and terminal_await_command's surface_id argument also accepts a calyx-session ID in place of the raw surface UUID (terminal_read_output takes command_id instead and has no surface_id argument).",
-        "Cockpit pane-discovery and layout tools are always available. Use pane_list to enumerate every terminal pane across all open Calyx windows (pane identity is split-tree leaf membership, so any pane it reports is guaranteed operable), pane_split to split an existing pane into two, and tab_create to open a new tab (optionally in a named group and/or at a specific working directory — this visibly changes focus in the live app window). pane_split's surface_id argument also accepts a calyx-session ID in place of the raw surface UUID. agent_status reports, read-only, every pane's agent state and in-flight tool, subagents, IPC peer and unread count, pending approvals, git branch and worktree task, and token usage, with is_self marking your own pane.",
+    ]
+
+    private static let cockpitParagraphs: [String] = [
+        "Cockpit pane-discovery and layout tools are available without approval. Use pane_list to enumerate every terminal pane across all open Calyx windows (pane identity is split-tree leaf membership, so any pane it reports is guaranteed operable), pane_split to split an existing pane into two, and tab_create to open a new tab (optionally in a named group and/or at a specific working directory — this visibly changes focus in the live app window). pane_split's surface_id argument also accepts a calyx-session ID in place of the raw surface UUID. agent_status reports, read-only, every pane's agent state and in-flight tool, subagents, IPC peer and unread count, pending approvals, git branch and worktree task, and token usage, with is_self marking your own pane.",
         "Cockpit also offers three execution tools: pane_run runs a command in a pane (paste text plus Return), pane_send_keys sends raw text verbatim with no Return appended, and palette_execute runs a command-palette entry by its id. All three also accept a calyx-session ID in surface_id, same as pane_split. Each requires in-app human approval unless auto-approve is enabled, so the call can suspend until a person acts on it; {\"status\": \"denied\"}, {\"status\": \"approval_timeout\"}, and {\"status\": \"dismissed\"} are normal, non-error results, not failures to retry — after a denied or dismissed result, do not retry the same action without new user intent.",
+    ]
+
+    private static let usageParagraphs: [String] = [
         "Usage tools (usage_*) report Claude Code token usage as counted by Claude Code itself and received by Calyx over its telemetry, and work only while Settings > Agents > Usage Tracking is on. Use usage_report to aggregate input, cache and output tokens by model, effort, thread, agent_type, day, project or session, optionally limited to the last N days, a since/until range, one session (session_id \"current\" is the session in your own pane), a project or a thread. Rows with unreported true are tokens Calyx knows were used but did not receive in detail; the notes field explains them.",
     ]
 
-    /// Static, trusted instructions text for a connection with no
-    /// auto-registered peer. Never inject user-controlled content. Kept
-    /// as the default (no-peerID) text: also referenced directly by
-    /// `CalyxMCPServerLSPIntegrationTests`.
-    static let instructions = ([instructionsIntro, selfRegisterParagraph] + commonSuffixParagraphs)
-        .joined(separator: "\n\n")
+    private static func suffixParagraphs(enabledGroups: Set<MCPToolGroup>) -> [String] {
+        var paragraphs: [String] = []
+        if enabledGroups.contains(.ipc) { paragraphs += ipcSuffixParagraphs }
+        if enabledGroups.contains(where: \.isLSP) { paragraphs.append(lspParagraph(enabledGroups: enabledGroups)) }
+        if enabledGroups.contains(.terminal) { paragraphs += terminalParagraphs }
+        if enabledGroups.contains(.cockpit) { paragraphs += cockpitParagraphs }
+        if enabledGroups.contains(.usage) { paragraphs += usageParagraphs }
+        return paragraphs
+    }
 
-    /// Instructions text for a connection `initialize` already
-    /// auto-registered a peer for — see `alreadyRegisteredParagraphs`'s
-    /// doc comment for the contradiction this closes.
-    private static func alreadyRegisteredInstructions(peerID: UUID) -> String {
-        ([instructionsIntro] + alreadyRegisteredParagraphs(peerID: peerID) + commonSuffixParagraphs)
+    private static func instructionsText(peerID: UUID?, enabledGroups: Set<MCPToolGroup>) -> String {
+        let registerParagraphs = enabledGroups.contains(.ipc)
+            ? peerID.map(alreadyRegisteredParagraphs(peerID:)) ?? [selfRegisterParagraph]
+            : []
+        return ([instructionsIntro] + registerParagraphs + suffixParagraphs(enabledGroups: enabledGroups))
             .joined(separator: "\n\n")
     }
 
-    /// Build the response for `initialize`. `peerID` is non-nil only when
-    /// the connection was surface-bound and `initialize` resolved a peer
-    /// for it (see `CalyxMCPServer`'s `initialize` case) — that branches
-    /// the instructions text between `alreadyRegisteredInstructions` and
-    /// the no-peerID default `instructions`.
-    static func buildInitializeResponse(id: JSONRPCId, peerID: UUID? = nil) -> JSONRPCResponse {
-        let fullInstructions = peerID.map(alreadyRegisteredInstructions(peerID:)) ?? instructions
+    static let instructions = instructionsText(peerID: nil, enabledGroups: Set(MCPToolGroup.allCases))
 
+    static func buildInitializeResponse(
+        id: JSONRPCId,
+        peerID: UUID? = nil,
+        enabledGroups: Set<MCPToolGroup> = Set(MCPToolGroup.allCases)
+    ) -> JSONRPCResponse {
         let initResult = CalyxIPCInitializeResult(
             protocolVersion: "2024-11-05",
             capabilities: MCPCapabilities(
                 tools: MCPToolsCapability(listChanged: false)
             ),
             serverInfo: CalyxIPCServerInfo(name: "calyx-ipc", version: "1.0.0"),
-            instructions: fullInstructions
+            instructions: instructionsText(peerID: peerID, enabledGroups: enabledGroups)
         )
 
         return JSONRPCResponse(
@@ -323,9 +359,14 @@ struct MCPRouter: Sendable {
         )
     }
 
-    /// Build the response for `tools/list`.
-    static func buildToolsListResponse(id: JSONRPCId) -> JSONRPCResponse {
-        let toolsList = MCPToolsListResult(tools: allTools)
+    static func buildToolsListResponse(
+        id: JSONRPCId,
+        enabledGroups: Set<MCPToolGroup> = Set(MCPToolGroup.allCases)
+    ) -> JSONRPCResponse {
+        let enabledTools = allTools.filter { tool in
+            MCPToolGroup.group(forTool: tool.name).map(enabledGroups.contains) == true
+        }
+        let toolsList = MCPToolsListResult(tools: enabledTools)
 
         return JSONRPCResponse(
             jsonrpc: "2.0",
