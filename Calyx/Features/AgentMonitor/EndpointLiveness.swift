@@ -37,14 +37,31 @@ struct EndpointLiveness: Sendable, Equatable {
     /// to publish the endpoint file).
     static func current() -> EndpointLiveness? {
         let pid = getpid()
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        guard let info = bsdInfo(ofPid: pid) else { return nil }
         var seconds = time_t(info.pbi_start_tvsec)
         var calendar = tm()
         guard gmtime_r(&seconds, &calendar) != nil else { return nil }
         let text = format(calendar)
         return EndpointLiveness(pid: pid, startText: normalize(text))
+    }
+
+    static func startMilliseconds(ofPid pid: pid_t) -> Int64? {
+        guard let info = bsdInfo(ofPid: pid) else { return nil }
+        return startMilliseconds(seconds: info.pbi_start_tvsec, microseconds: info.pbi_start_tvusec)
+    }
+
+    static func startMilliseconds(seconds: UInt64, microseconds: UInt64) -> Int64 {
+        let (product, productOverflow) = seconds.multipliedReportingOverflow(by: 1000)
+        let (sum, sumOverflow) = product.addingReportingOverflow(microseconds / 1000)
+        guard !productOverflow, !sumOverflow, let result = Int64(exactly: sum) else { return Int64.min }
+        return result
+    }
+
+    private static func bsdInfo(ofPid pid: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info
     }
 
     /// C-locale `%a`/`%b` names, indexed by `tm_wday` / `tm_mon`.

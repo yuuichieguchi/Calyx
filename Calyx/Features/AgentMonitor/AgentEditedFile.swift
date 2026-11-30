@@ -131,3 +131,33 @@ final class AgentEditedFileLog {
         log.removeAll()
     }
 }
+
+enum MomongaEditedPath {
+    private static let slash: Unicode.Scalar = "/"
+    private static let dot: Unicode.Scalar = "."
+
+    static func resolved(_ path: String, projectDir: String?) -> String? {
+        guard let first = path.unicodeScalars.first else { return nil }
+        if first == slash { return normalized(path) }
+        guard let projectDir else { return path }
+        return normalized(projectDir + "/" + path)
+    }
+
+    private static func normalized(_ absolutePath: String) -> String {
+        var components: [String.UnicodeScalarView.SubSequence] = []
+        for component in absolutePath.unicodeScalars.split(separator: slash, omittingEmptySubsequences: true) {
+            if component.elementsEqual([dot]) { continue }
+            if component.elementsEqual([dot, dot]) {
+                _ = components.popLast()
+                continue
+            }
+            components.append(component)
+        }
+        var result = String.UnicodeScalarView()
+        for component in components {
+            result.append(slash)
+            result.append(contentsOf: component)
+        }
+        return result.isEmpty ? "/" : String(result)
+    }
+}

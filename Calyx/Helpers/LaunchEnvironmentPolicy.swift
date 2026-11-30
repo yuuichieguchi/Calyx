@@ -20,7 +20,7 @@
 // `--uitesting` launch is not caught by isUnitTestHost() at all (it has
 // no XCTest loaded). Without this predicate, a `--uitesting` launch that
 // omitted `--calyx-path-root=` would activate against the developer's
-// real `~/.claude.json`, `~/.codex/config.toml`, `~/.grok/config.toml`
+// real `~/.claude.json`, `~/.codex/config.toml`, `~/.grok/config.toml`, `~/.momonga`
 // and OpenCode config, and bind a real loopback port -- every entry
 // point that can trigger activation (the launch path and both Settings
 // handlers) must consult this same predicate rather than each carrying

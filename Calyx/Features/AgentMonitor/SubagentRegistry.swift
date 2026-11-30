@@ -142,7 +142,7 @@ final class SubagentRegistry {
         if let newState = AgentStateResolver.resultingState(for: event) {
             child.state = newState
         }
-        if event.hookEventName == "PreToolUse" || event.hookEventName == "PostToolUse",
+        if AgentStateResolver.toolProgressEventNames.contains(event.hookEventName),
            let toolName = event.toolName {
             child.lastToolName = toolName
             child.lastToolSummary = event.toolSummary
@@ -167,6 +167,14 @@ final class SubagentRegistry {
     /// in every case, no child of that surface can still be running. An accepted,
     /// same-session parent `Stop` is not among these: it settles the
     /// parent row same as before without reaching this method at all.
+    func replaceChildren(of parentSurfaceID: UUID, with children: [SubagentEntry]) {
+        guard !children.isEmpty else {
+            entries.removeValue(forKey: parentSurfaceID)
+            return
+        }
+        entries[parentSurfaceID] = Dictionary(uniqueKeysWithValues: children.map { ($0.agentID, $0) })
+    }
+
     func handleSurfaceDestroyed(parentSurfaceID: UUID) {
         entries.removeValue(forKey: parentSurfaceID)
     }

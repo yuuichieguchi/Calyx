@@ -112,6 +112,14 @@ enum AgentToolPaths {
         piConfigDirectory(testRoot: CalyxPathRoot.testRoot)
     }
 
+    static func momongaConfigDirectory(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.momonga"
+    }
+
+    static var momongaConfigDirectory: String {
+        momongaConfigDirectory(testRoot: CalyxPathRoot.testRoot)
+    }
+
     // MARK: - Hermes
 
     /// Hermes's config root: `~/.hermes`.

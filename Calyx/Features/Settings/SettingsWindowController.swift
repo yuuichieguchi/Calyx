@@ -220,14 +220,14 @@ class SettingsWindowController: NSWindowController {
             return SectionHeading(
                 title: "Command Approval",
                 subtitle: "Applies to agent-initiated pane commands (run, send keys, palette) and to CLI agents' "
-                    + "(Claude Code, Codex, Grok, pi) tool-call approval requests. Off = ask every time."
+                    + "(Claude Code, Codex, Grok, pi, MomongaCode) tool-call approval requests. Off = ask every time."
             )
         case .commandTracking:
             return SectionHeading(title: "Command Tracking", subtitle: "Changes apply to new terminals only.")
         case .agentHookApproval:
             return SectionHeading(
                 title: "Agent Hook Approval",
-                subtitle: "Routes Claude Code and Codex permission prompts, all always-approve Grok tool calls, and every pi tool call to the Calyx approval banner. Off = agents decide alone, and pi, which has no prompt of its own, just runs the call."
+                subtitle: "Routes Claude Code, Codex and MomongaCode permission prompts, all always-approve Grok tool calls, and every pi tool call to the Calyx approval banner. Off = agents decide alone, and pi, which has no prompt of its own, just runs the call."
             )
         case .usageTracking:
             return SectionHeading(
@@ -646,7 +646,7 @@ class SettingsWindowController: NSWindowController {
         toggleSwitch.state = Self.sessionToggleInitialState(for: .ipcWake) ? .on : .off
         toggleSwitch.target = self
         toggleSwitch.action = #selector(ipcWakeDidChange(_:))
-        return controlRow(label: "Wake Claude Code on IPC messages", control: toggleSwitch)
+        return controlRow(label: "Wake Claude Code and MomongaCode on IPC messages", control: toggleSwitch)
     }
 
     private func usageTrackingRow() -> NSView {

@@ -257,16 +257,10 @@ enum ApprovalHookScript {
     if [ "$(head -c 65 "$response_file" | tail -c 1 | xxd -p)" != "0a" ]; then
         exit 0
     fi
-    computed=$(
-        {
-            printf '%s' "$proof_outer" | xxd -r -p
-            {
-                printf '%s' "$proof_inner" | xxd -r -p
-                printf 'approval\\n%s\\n' "$nonce"
-                tail -c +66 "$response_file"
-            } | openssl dgst -sha256 -binary
-        } | openssl dgst -sha256 -binary | xxd -p -c 64
-    )
+    \(AgentHookProof.computedHMAC(messageLines: [
+        #"printf 'approval\n%s\n' "$nonce""#,
+        #"tail -c +66 "$response_file""#,
+    ]))
     if ! printf '%s\\n' "$computed" | LC_ALL=C grep -Eqx '[0-9a-f]{64}'; then
         exit 0
     fi

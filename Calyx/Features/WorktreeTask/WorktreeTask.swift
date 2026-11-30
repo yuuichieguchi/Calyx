@@ -16,6 +16,7 @@ enum WorktreeTaskAgentKind: String, CaseIterable, Identifiable, Hashable, Sendab
     case hermes
     case grok
     case pi
+    case momonga
 
     var id: String { rawValue }
 
@@ -28,6 +29,7 @@ enum WorktreeTaskAgentKind: String, CaseIterable, Identifiable, Hashable, Sendab
         case .hermes: AgentEntry.hermesKind
         case .grok: AgentEntry.grokKind
         case .pi: AgentEntry.piKind
+        case .momonga: AgentEntry.momongaKind
         }
     }
 
@@ -44,6 +46,7 @@ enum WorktreeTaskAgentKind: String, CaseIterable, Identifiable, Hashable, Sendab
         case .hermes: ["hermes", "chat"]
         case .grok: ["grok"]
         case .pi: ["pi"]
+        case .momonga: ["momonga"]
         }
     }
 
@@ -53,7 +56,7 @@ enum WorktreeTaskAgentKind: String, CaseIterable, Identifiable, Hashable, Sendab
     /// prompt in interactive mode, so Hermes starts without one.
     var acceptsInitialPrompt: Bool {
         switch self {
-        case .claudeCode, .codex, .openCode, .grok, .pi: true
+        case .claudeCode, .codex, .openCode, .grok, .pi, .momonga: true
         case .hermes: false
         }
     }

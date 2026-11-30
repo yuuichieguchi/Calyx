@@ -46,6 +46,8 @@ enum SessionResumePlanner {
             return "claude --resume \(agentSessionID)"
         case AgentEntry.grokKind:
             return "grok --resume \(agentSessionID)"
+        case AgentEntry.momongaKind:
+            return "momonga --resume \(agentSessionID)"
         default:
             // Other agent kinds (e.g. Codex) have no known resume
             // invocation yet — future work, not this phase.

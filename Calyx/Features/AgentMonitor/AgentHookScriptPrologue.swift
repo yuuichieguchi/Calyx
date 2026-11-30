@@ -54,8 +54,10 @@ enum AgentHookScriptPrologue {
     ///    restart or token rotation never leaves a hook using a stale
     ///    port/token.
     /// 5. The writing Calyx is not alive, or is not the same process
-    ///    (`AgentEndpointFile.shellResolution`).
-    static let body: String = guards + "\n\n" + AgentEndpointFile.shellResolution
+    ///    (`AgentEndpointFile.shellResolution`), or, for `momonga`, does
+    ///    not answer the `GET /liveness` challenge with the proof
+    ///    (`AgentEndpointFile.shellChallengeResolution`).
+    static let body: String = guards + "\n\n" + AgentEndpointFile.shellResolution(kindVariable: "kind")
 
     /// Guards 1-3 and `kind="${1:-claude-code}"`. `kind` must be read
     /// here: `shellResolution`'s `set --` clobbers `$1`.

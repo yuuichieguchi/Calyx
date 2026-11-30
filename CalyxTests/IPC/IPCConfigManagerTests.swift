@@ -11,7 +11,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .success,
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         XCTAssertTrue(result.anySucceeded)
     }
@@ -22,7 +23,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         XCTAssertTrue(result.anySucceeded)
     }
@@ -33,7 +35,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .success,
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         XCTAssertTrue(result.anySucceeded)
     }
@@ -44,7 +47,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         XCTAssertFalse(result.anySucceeded)
     }
@@ -56,7 +60,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         XCTAssertFalse(result.anySucceeded)
     }
@@ -70,7 +75,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .success,
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertTrue(result.anySucceeded,
@@ -84,7 +90,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertFalse(result.anySucceeded,
@@ -99,7 +106,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .failed(error),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertFalse(result.anySucceeded,
@@ -114,7 +122,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .failed(error),
             openCode: .success,
             hermes: .failed(error),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertTrue(result.anySucceeded,
@@ -130,7 +139,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .success,
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertTrue(result.anySucceeded,
@@ -145,7 +155,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .failed(error),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertFalse(result.anySucceeded,
@@ -160,7 +171,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .failed(error),
             openCode: .failed(error),
             hermes: .success,
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         // Then
         XCTAssertTrue(result.anySucceeded,
@@ -175,7 +187,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .success
+            grok: .success,
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded,
@@ -190,7 +203,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .failed(NSError(domain: "test", code: 6))
+            grok: .failed(NSError(domain: "test", code: 6)),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertFalse(result.anySucceeded, "A failure is not a success on the grok axis either")
@@ -203,7 +217,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .failed(error),
             openCode: .failed(error),
             hermes: .failed(error),
-            grok: .success
+            grok: .success,
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded)
@@ -217,7 +232,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Claude Code config: boom"],
@@ -231,7 +247,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .failed(NSError(domain: "test", code: 21, userInfo: [NSLocalizedDescriptionKey: "boom"])),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Codex config: boom"],
@@ -244,7 +261,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .failed(NSError(domain: "test", code: 22, userInfo: [NSLocalizedDescriptionKey: "boom"])),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["OpenCode config: boom"],
@@ -257,7 +275,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .failed(NSError(domain: "test", code: 23, userInfo: [NSLocalizedDescriptionKey: "boom"])),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Hermes config: boom"],
@@ -270,7 +289,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .failed(NSError(domain: "test", code: 24, userInfo: [NSLocalizedDescriptionKey: "boom"]))
+            grok: .failed(NSError(domain: "test", code: 24, userInfo: [NSLocalizedDescriptionKey: "boom"])),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Grok config: boom"],
@@ -283,7 +303,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, [], "A mix of success and skipped axes with no failures must raise no banner at all")
@@ -297,7 +318,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .success,
             hermes: .skipped(reason: "not installed"),
-            grok: .failed(grokError)
+            grok: .failed(grokError),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages.count, 2,
@@ -327,7 +349,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .failed(NSError(domain: "test", code: 8, userInfo: [NSLocalizedDescriptionKey: "boom"])),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Grok hooks: boom"],
@@ -341,7 +364,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .success,
-            pi: .success
+            pi: .success,
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, [], "A clean install raises no banner")
@@ -361,7 +385,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .failed(NSError(domain: "test", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"]))
+            pi: .failed(NSError(domain: "test", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"])),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(failed.issueMessages, ["pi extension: boom"],
@@ -372,7 +397,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .success
+            pi: .success,
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(clean.issueMessages, [],
@@ -389,7 +415,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .success
+            pi: .success,
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded,
@@ -403,7 +430,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Claude Code hooks succeeded")
@@ -415,7 +443,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .success,
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Codex hooks succeeded")
@@ -427,7 +456,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .success,
             grok: .skipped(reason: "not installed"),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only the OpenCode plugin succeeded")
@@ -439,7 +469,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .success,
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Grok hooks succeeded")
@@ -451,7 +482,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertFalse(result.anySucceeded, "anySucceeded must return false when every axis, pi included, is skipped")
@@ -463,7 +495,8 @@ final class IPCConfigManagerTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .failed(NSError(domain: "test", code: 28)),
             grok: .skipped(reason: "not installed"),
-            pi: .failed(NSError(domain: "test", code: 29))
+            pi: .failed(NSError(domain: "test", code: 29)),
+            momonga: .skipped(reason: "not installed")
         )
 
         XCTAssertFalse(result.anySucceeded,
@@ -510,5 +543,37 @@ final class IPCConfigManagerTests: XCTestCase {
         } else {
             XCTFail("Expected .failed")
         }
+    }
+
+    func test_configIssueMessages_momongaFailure_isLabelledMomongaCodeConfig() {
+        let result = configResult(momonga: .failed(NSError(domain: "test", code: 40, userInfo: [NSLocalizedDescriptionKey: "boom"])))
+
+        XCTAssertEqual(result.issueMessages, ["MomongaCode config: boom"])
+    }
+
+    func test_configResultAxes_endWithMomongaCodeConfig() {
+        XCTAssertEqual(configResult().axes.map(\.name), [
+            "Claude Code config", "Codex config", "OpenCode config", "Hermes config", "Grok config", "MomongaCode config",
+        ])
+    }
+
+    func test_configAnySucceeded_onlyMomonga_isTrue() {
+        XCTAssertTrue(configResult(momonga: .success).anySucceeded)
+    }
+
+    func test_hooksIssueMessages_momongaFailure_isLabelledMomongaCodeHooks() {
+        let result = hooksResult(momonga: .failed(NSError(domain: "test", code: 41, userInfo: [NSLocalizedDescriptionKey: "boom"])))
+
+        XCTAssertEqual(result.issueMessages, ["MomongaCode hooks: boom"])
+    }
+
+    func test_hooksResultAxes_endWithMomongaCodeHooks() {
+        XCTAssertEqual(hooksResult().axes.map(\.name), [
+            "Claude Code hooks", "Codex hooks", "OpenCode plugin", "Grok hooks", "pi extension", "MomongaCode hooks",
+        ])
+    }
+
+    func test_hooksAnySucceeded_onlyMomonga_isTrue() {
+        XCTAssertTrue(hooksResult(momonga: .success).anySucceeded)
     }
 }

@@ -60,6 +60,14 @@ final class AgentToolPathsTests: XCTestCase {
         XCTAssertEqual(AgentToolPaths.claudeProjectsDirectory(testRoot: nil), NSHomeDirectory() + "/.claude/projects")
     }
 
+    func test_momongaConfigDirectory_productionRoot() {
+        XCTAssertEqual(AgentToolPaths.momongaConfigDirectory(testRoot: nil), NSHomeDirectory() + "/.momonga")
+    }
+
+    func test_momongaConfigDirectory_withTestRoot() {
+        XCTAssertEqual(AgentToolPaths.momongaConfigDirectory(testRoot: "/tmp/root"), "/tmp/root/.momonga")
+    }
+
     // MARK: - testRoot override
 
     func test_claudeConfigDirectory_withTestRoot() {

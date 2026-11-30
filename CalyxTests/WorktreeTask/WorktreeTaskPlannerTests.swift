@@ -41,7 +41,8 @@ struct WorktreeTaskPlannerTests {
         #expect(WorktreeTaskAgentKind.hermes.baseArgv == ["hermes", "chat"])
         #expect(WorktreeTaskAgentKind.grok.baseArgv == ["grok"])
         #expect(WorktreeTaskAgentKind.pi.baseArgv == ["pi"])
-        #expect(WorktreeTaskAgentKind.allCases.count == 6)
+        #expect(WorktreeTaskAgentKind.momonga.baseArgv == ["momonga"])
+        #expect(WorktreeTaskAgentKind.allCases.count == 7)
     }
 
     @Test func test_agentKind_displayNamesAreNonEmptyAndDistinct() {
@@ -82,6 +83,39 @@ struct WorktreeTaskPlannerTests {
         #expect(plan == WorktreeTaskLaunchPlan(argv: ["claude", "add tests"]))
     }
 
+    @Test func test_agentKind_momonga_entryKindAndDisplayName() {
+        #expect(WorktreeTaskAgentKind.momonga.agentEntryKind == "momonga")
+        #expect(WorktreeTaskAgentKind.momonga.displayName == "MomongaCode")
+    }
+
+    @Test func test_launchPlan_momonga_promptAlwaysFollowsOptionTerminator() {
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: trickyPrompt)
+            == WorktreeTaskLaunchPlan(argv: ["momonga", "--", trimmedTricky]))
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: "add tests").argv
+            == ["momonga", "--", "add tests"])
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: "update").argv
+            == ["momonga", "--", "update"])
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: "-x").argv
+            == ["momonga", "--", "-x"])
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: "--").argv
+            == ["momonga", "--", "--"])
+    }
+
+    @Test func test_launchPlan_momonga_argumentsBeforeTerminator() {
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, arguments: args, prompt: " fix it ").argv
+            == ["momonga", "--model", "opus", "-x", "--", "fix it"])
+        #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, arguments: ["--", "a"], prompt: "go").argv
+            == ["momonga", "--", "a", "--", "go"])
+    }
+
+    @Test func test_launchPlan_momonga_emptyPrompt_noTerminator() {
+        for prompt in ["", " ", "\n\t "] {
+            #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, prompt: prompt).argv == ["momonga"])
+            #expect(WorktreeTaskPlanner.launchPlan(agent: .momonga, arguments: ["-a"], prompt: prompt).argv
+                == ["momonga", "-a"])
+        }
+    }
+
     // MARK: - launchPlan: flag kinds
 
     @Test func test_launchPlan_openCode_promptAfterPromptFlag() {
@@ -101,7 +135,7 @@ struct WorktreeTaskPlannerTests {
     @Test func test_launchPlan_emptyOrWhitespacePrompt_isBareArgv() {
         let expected: [WorktreeTaskAgentKind: [String]] = [
             .claudeCode: ["claude"], .codex: ["codex"], .openCode: ["opencode"],
-            .hermes: ["hermes", "chat"], .grok: ["grok"], .pi: ["pi"],
+            .hermes: ["hermes", "chat"], .grok: ["grok"], .pi: ["pi"], .momonga: ["momonga"],
         ]
         for kind in WorktreeTaskAgentKind.allCases {
             for prompt in ["", "  \n "] {
@@ -187,6 +221,7 @@ struct WorktreeTaskPlannerTests {
             .claudeCode: ["claude", "-a", "b c"], .codex: ["codex", "-a", "b c"],
             .openCode: ["opencode", "-a", "b c"], .hermes: ["hermes", "chat", "-a", "b c"],
             .grok: ["grok", "-a", "b c"], .pi: ["pi", "-a", "b c"],
+            .momonga: ["momonga", "-a", "b c"],
         ]
         for kind in WorktreeTaskAgentKind.allCases {
             #expect(WorktreeTaskPlanner.launchPlan(agent: kind, arguments: ["-a", "b c"], prompt: "  ").argv

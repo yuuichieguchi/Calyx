@@ -2,7 +2,7 @@
 // Calyx
 //
 // Coordinates IPC config registration across Claude Code, Codex, OpenCode,
-// Hermes, and Grok, collecting results independently so one failure does not
+// Hermes, Grok, and MomongaCode, collecting results independently so one failure does not
 // block the others.
 
 import Foundation
@@ -23,6 +23,7 @@ struct IPCConfigResult: Sendable {
     let openCode: ConfigStatus
     let hermes: ConfigStatus
     let grok: ConfigStatus
+    let momonga: ConfigStatus
 
     /// Every axis paired with the label rendered for it, in print order.
     /// `anySucceeded` and `issueMessages` both derive from this, and so
@@ -36,6 +37,7 @@ struct IPCConfigResult: Sendable {
             ("OpenCode config", openCode),
             ("Hermes config", hermes),
             ("Grok config", grok),
+            ("MomongaCode config", momonga),
         ]
     }
 
@@ -62,7 +64,7 @@ struct IPCConfigManager: Sendable {
 
     // MARK: - Public API
 
-    /// Enables IPC MCP server config in Claude Code, Codex, OpenCode, Hermes, and Grok config files.
+    /// Enables IPC MCP server config in Claude Code, Codex, OpenCode, Hermes, Grok, and MomongaCode config files.
     /// Each tool is handled independently — one failing does not prevent the others.
     ///
     /// First installs `calyx-mcp-headers` into
@@ -77,10 +79,14 @@ struct IPCConfigManager: Sendable {
     static func enableIPC(
         port: Int, token: String, grokVersion: GrokCLIVersion? = GrokCLIVersion.detect()
     ) -> IPCConfigResult {
+        let helperInstall = Result {
+            try MCPHeadersHelperScript.install(toDirectory: AgentHookScript.defaultInstallDirectory)
+        }
         let helperPath: String?
-        do {
-            helperPath = try MCPHeadersHelperScript.install(toDirectory: AgentHookScript.defaultInstallDirectory)
-        } catch {
+        switch helperInstall {
+        case .success(let path):
+            helperPath = path
+        case .failure(let error):
             NSLog("Calyx: installing %@ failed, using the baked-in Authorization header: %@",
                   MCPHeadersHelperScript.fileName, error.localizedDescription)
             helperPath = nil
@@ -94,16 +100,18 @@ struct IPCConfigManager: Sendable {
         let openCode = enableOpenCode(port: port, token: token)
         let hermes = enableHermes(port: port, token: token)
         let grok = enableGrok(port: port, token: token, bearerTokenFilePath: bearerFilePath)
+        let momonga = enableMomonga(port: port, token: token, headersHelper: helperInstall)
         return IPCConfigResult(
             claudeCode: claudeCode,
             codex: codex,
             openCode: openCode,
             hermes: hermes,
-            grok: grok
+            grok: grok,
+            momonga: momonga
         )
     }
 
-    /// Disables IPC MCP server config in Claude Code, Codex, OpenCode, Hermes, and Grok config files.
+    /// Disables IPC MCP server config in Claude Code, Codex, OpenCode, Hermes, Grok, and MomongaCode config files.
     /// Does not check directory existence — the individual managers handle missing files as no-ops.
     static func disableIPC() -> IPCConfigResult {
         let claudeCode = disableClaudeCode()
@@ -111,6 +119,7 @@ struct IPCConfigManager: Sendable {
         let openCode = disableOpenCode()
         let hermes = disableHermes()
         let grok = disableGrok()
+        let momonga = disableMomonga()
         // Last: the configs that referenced the helper are gone by now.
         MCPHeadersHelperScript.remove(fromDirectory: AgentHookScript.defaultInstallDirectory)
         return IPCConfigResult(
@@ -118,18 +127,20 @@ struct IPCConfigManager: Sendable {
             codex: codex,
             openCode: openCode,
             hermes: hermes,
-            grok: grok
+            grok: grok,
+            momonga: momonga
         )
     }
 
     /// Returns whether IPC is currently enabled in each tool's config.
-    static func isIPCEnabled() -> (claudeCode: Bool, codex: Bool, openCode: Bool, hermes: Bool, grok: Bool) {
+    static func isIPCEnabled() -> (claudeCode: Bool, codex: Bool, openCode: Bool, hermes: Bool, grok: Bool, momonga: Bool) {
         (
             claudeCode: ClaudeConfigManager.isIPCEnabled(),
             codex: CodexConfigManager.isIPCEnabled(),
             openCode: OpenCodeConfigManager.isIPCEnabled(),
             hermes: HermesConfigManager.isIPCEnabled(),
-            grok: GrokConfigManager.isIPCEnabled()
+            grok: GrokConfigManager.isIPCEnabled(),
+            momonga: MomongaConfigManager.isIPCEnabled()
         )
     }
 
@@ -242,6 +253,29 @@ struct IPCConfigManager: Sendable {
     private static func disableGrok() -> ConfigStatus {
         do {
             try GrokConfigManager.disableIPC()
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private static func enableMomonga(
+        port: Int, token: String, headersHelper: Result<String, Error>
+    ) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.momongaConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        do {
+            try MomongaConfigManager.enableIPC(port: port, token: token, headersHelperPath: headersHelper.get())
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private static func disableMomonga() -> ConfigStatus {
+        do {
+            try MomongaConfigManager.disableIPC()
             return .success
         } catch {
             return .failed(error)

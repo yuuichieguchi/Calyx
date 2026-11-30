@@ -968,6 +968,38 @@ final class ConfigEditingContractTests: XCTestCase {
                 installedRelativePath: "hooks/calyx.json"
             ),
             GroupCCheck(
+                managerName: "MomongaHooksConfigManager",
+                install: { root in
+                    let path = root + "/hooks/calyx.json"
+                    try MomongaHooksConfigManager.installHooks(
+                        scriptPath: "/opt/calyx/bin/calyx-agent-hook",
+                        approvalScriptPath: "/opt/calyx/bin/calyx-approval-hook",
+                        wakeScriptPath: "/opt/calyx/bin/calyx-ipc-wake-hook",
+                        configPath: path
+                    )
+                    return path
+                },
+                remove: { root in
+                    try MomongaHooksConfigManager.removeHooks(configPath: root + "/hooks/calyx.json")
+                },
+                installedRelativePath: "hooks/calyx.json"
+            ),
+            GroupCCheck(
+                managerName: "MomongaConfigManager",
+                install: { root in
+                    let path = root + "/mcp/calyx.json"
+                    try MomongaConfigManager.enableIPC(
+                        port: 41830, token: "contract-token",
+                        headersHelperPath: "/opt/calyx/bin/calyx-mcp-headers", configPath: path
+                    )
+                    return path
+                },
+                remove: { root in
+                    try MomongaConfigManager.disableIPC(configPath: root + "/mcp/calyx.json")
+                },
+                installedRelativePath: "mcp/calyx.json"
+            ),
+            GroupCCheck(
                 managerName: "OpenCodePluginManager",
                 install: { root in try OpenCodePluginManager.install(pluginsDirectory: root) },
                 remove: { root in try OpenCodePluginManager.remove(pluginsDirectory: root) },
@@ -1316,6 +1348,30 @@ final class ConfigEditingContractTests: XCTestCase {
                 },
                 disable: { root in try GrokHooksConfigManager.removeHooks(configPath: root + "/hooks/calyx.json") },
                 isEnabled: { root in GrokHooksConfigManager.areHooksInstalled(configPath: root + "/hooks/calyx.json") }
+            ),
+            DetectionBasicCheck(
+                managerName: "MomongaHooksConfigManager.areHooksInstalled",
+                enable: { root in
+                    try MomongaHooksConfigManager.installHooks(
+                        scriptPath: "/opt/calyx/bin/calyx-agent-hook",
+                        approvalScriptPath: "/opt/calyx/bin/calyx-approval-hook",
+                        wakeScriptPath: "/opt/calyx/bin/calyx-ipc-wake-hook",
+                        configPath: root + "/hooks/calyx.json"
+                    )
+                },
+                disable: { root in try MomongaHooksConfigManager.removeHooks(configPath: root + "/hooks/calyx.json") },
+                isEnabled: { root in MomongaHooksConfigManager.areHooksInstalled(configPath: root + "/hooks/calyx.json") }
+            ),
+            DetectionBasicCheck(
+                managerName: "MomongaConfigManager.isIPCEnabled",
+                enable: { root in
+                    try MomongaConfigManager.enableIPC(
+                        port: 41830, token: "contract-token",
+                        headersHelperPath: "/opt/calyx/bin/calyx-mcp-headers", configPath: root + "/mcp/calyx.json"
+                    )
+                },
+                disable: { root in try MomongaConfigManager.disableIPC(configPath: root + "/mcp/calyx.json") },
+                isEnabled: { root in MomongaConfigManager.isIPCEnabled(configPath: root + "/mcp/calyx.json") }
             ),
             DetectionBasicCheck(
                 managerName: "OpenCodePluginManager.isInstalled",

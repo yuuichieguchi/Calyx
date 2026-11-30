@@ -278,14 +278,14 @@ struct AgentResolution: Sendable {
     /// The event names after which the parent turn has no tool call in
     /// flight: the turn ended, the session ended, or a fresh prompt
     /// started a turn that has not called anything yet.
-    private static let currentToolClearingEventNames: Set<String> = [
-        "Stop", "SessionEnd", "UserPromptSubmit",
-    ]
+    private static let currentToolClearingEventNames: Set<String> =
+        AgentStateResolver.turnEndEventNames.union(["SessionEnd", "UserPromptSubmit"])
 
     /// Maintains the written row's `currentToolName`/`currentToolSummary`
     /// from a parent-scoped hook event: a `PreToolUse` sets both from the
-    /// event, `Stop` / `SessionEnd` / `UserPromptSubmit` clear both, and
-    /// every other event (`PostToolUse` included) leaves whatever the row
+    /// event, a turn-end name (`AgentStateResolver.turnEndEventNames`) /
+    /// `SessionEnd` / `UserPromptSubmit` clear both, and every other event
+    /// (`PostToolUse` and `PostToolUseFailure` included) leaves whatever the row
     /// already carries. Only `resolveHook` calls this.
     ///
     /// A subagent event returns `self` unchanged: the child's own tool is
@@ -352,6 +352,10 @@ struct AgentResolution: Sendable {
 
 enum AgentStateResolver {
 
+    static let turnEndEventNames: Set<String> = ["Stop", "StopFailure", "StopCancelled"]
+
+    static let toolProgressEventNames: Set<String> = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
     // MARK: Shared Constants
 
     /// Case-insensitive notification message substrings that indicate a
@@ -369,7 +373,7 @@ enum AgentStateResolver {
 
     /// `.working` entries idle this long without a new hook event are
     /// treated as crashed by `AgentRegistry.sweepStaleEntries`.
-    private static let staleWorkingThreshold: TimeInterval = 15 * 60
+    static let staleWorkingThreshold: TimeInterval = 15 * 60
 
     /// Consecutive `nil` screen-classification results (no known
     /// blocked/working pattern recognized) that retire a
@@ -388,9 +392,8 @@ enum AgentStateResolver {
     /// prompt from a session that's already ending, and replacing the
     /// entry on that basis would incorrectly flip an active row to
     /// `.blocked`.
-    private static let forwardMovingEventNames: Set<String> = [
-        "UserPromptSubmit", "PreToolUse", "PostToolUse",
-    ]
+    private static let forwardMovingEventNames: Set<String> =
+        toolProgressEventNames.union(["UserPromptSubmit"])
 
     /// Hook event names that, on the PARENT's own event (never a
     /// subagent event) and only once `resolveHookRow` has actually
@@ -435,7 +438,7 @@ enum AgentStateResolver {
     /// than clearing `.blocked` -- see `AgentRegistry.handleHookEvent`'s
     /// own guard for the full rationale (why 1.5s, and the accepted
     /// trade-off).
-    private static let preToolUseRaceWindow: TimeInterval = 1.5
+    static let preToolUseRaceWindow: TimeInterval = 1.5
 
     /// POSIX signals that can only stop (suspend) a process, never
     /// terminate it -- unlike every other signal, delivering one of
@@ -552,6 +555,15 @@ enum AgentStateResolver {
     /// evidence is ghostty's signal, and a ghostty-sourced settle never
     /// expires a surface's pending approvals -- only a Calyx-sourced one
     /// over `/command-event` does (`CalyxMCPServer.routeCommandEvent`).
+    static func answeringMaturedGhosttyDeferral(_ evidence: AgentEvidence, now: Date) -> AgentEvidence? {
+        guard let deferredAt = evidence.deferredGhosttyFinishAt,
+              now.timeIntervalSince(deferredAt) > deferredGhosttySettleDelay
+        else { return nil }
+        var answered = evidence
+        answered.deferredGhosttyFinishAt = nil
+        return answered
+    }
+
     private static func resolveStaleSweep(
         current: AgentEntry?,
         evidence: AgentEvidence,
@@ -564,13 +576,9 @@ enum AgentStateResolver {
             return .keep(evidence: evidence)
         }
 
-        if existing.state != .done,
-           let deferredAt = evidence.deferredGhosttyFinishAt,
-           now.timeIntervalSince(deferredAt) > deferredGhosttySettleDelay {
+        if existing.state != .done, let answered = answeringMaturedGhosttyDeferral(evidence, now: now) {
             var updated = existing
             updated.state = .done
-            var answered = evidence
-            answered.deferredGhosttyFinishAt = nil
             return .write(updated, evidence: answered)
         }
 
@@ -1271,7 +1279,9 @@ enum AgentStateResolver {
     // MARK: Hook Event Helpers
 
     /// The state a recognized hook event resolves to, independent of any
-    /// registry/session guard. `nil` means the event carries no
+    /// registry/session guard. `UserPromptSubmit` and every
+    /// `toolProgressEventNames` name resolve to `.working`; every
+    /// `turnEndEventNames` name resolves to `.idle`. `nil` means the event carries no
     /// actionable state change: either the event type is not tracked
     /// (`SubagentStop`, unknown names), or it's a `Notification` with a
     /// non-nil message that doesn't match `blockedNotificationPatterns`.
@@ -1301,11 +1311,14 @@ enum AgentStateResolver {
     /// absent from `forwardMovingEventNames`: see that property's doc
     /// comment.
     static func resultingState(for event: AgentEvent) -> AgentState? {
-        switch event.hookEventName {
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse":
+        let name = event.hookEventName
+        if name == "UserPromptSubmit" || toolProgressEventNames.contains(name) {
             return .working
-        case "Stop":
+        }
+        if turnEndEventNames.contains(name) {
             return .idle
+        }
+        switch name {
         case "SessionEnd":
             return .done
         case "PermissionRequest":

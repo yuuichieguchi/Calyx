@@ -26,11 +26,11 @@ final class AgentIPCRowResolverTests: XCTestCase {
     }
 
     private func allSuccessConfig() -> IPCConfigResult {
-        IPCConfigResult(claudeCode: .success, codex: .success, openCode: .success, hermes: .success, grok: .success)
+        IPCConfigResult(claudeCode: .success, codex: .success, openCode: .success, hermes: .success, grok: .success, momonga: .success)
     }
 
     private func allSuccessHooks() -> AgentHooksResult {
-        AgentHooksResult(claudeCode: .success, codex: .success, openCode: .success, grok: .success, pi: .success)
+        AgentHooksResult(claudeCode: .success, codex: .success, openCode: .success, grok: .success, pi: .success, momonga: .success)
     }
 
     // MARK: - Switch mirrors the setting, not any server state
@@ -96,14 +96,16 @@ final class AgentIPCRowResolverTests: XCTestCase {
             codex: .failed(error("The ~/.codex/ directory does not exist")),
             openCode: .success,
             hermes: .success,
-            grok: .success
+            grok: .success,
+            momonga: .success
         )
         let hooks = AgentHooksResult(
             claudeCode: .success,
             codex: .success,
             openCode: .success,
             grok: .success,
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .success
         )
         let outcome = IPCActivationOutcome.enabled(
             IPCActivationReport(port: 41830, config: config, hooks: hooks, tokenRotated: false)
@@ -113,7 +115,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
 
         XCTAssertEqual(
             state.statusText,
-            "Running on port 41830 · 8 of 10 configured\n" +
+            "Running on port 41830 · 10 of 12 configured\n" +
             "✗ Codex config: The ~/.codex/ directory does not exist\n" +
             "– pi extension: not installed"
         )
@@ -127,14 +129,16 @@ final class AgentIPCRowResolverTests: XCTestCase {
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             hermes: .skipped(reason: "not installed"),
-            grok: .skipped(reason: "not installed")
+            grok: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         let hooks = AgentHooksResult(
             claudeCode: .skipped(reason: "not installed"),
             codex: .skipped(reason: "not installed"),
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
-            pi: .skipped(reason: "not installed")
+            pi: .skipped(reason: "not installed"),
+            momonga: .skipped(reason: "not installed")
         )
         let outcome = IPCActivationOutcome.enabled(
             IPCActivationReport(port: 41830, config: config, hooks: hooks, tokenRotated: false)
@@ -143,7 +147,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
         let state = AgentIPCRowResolver.resolve(settingEnabled: true, inFlight: .none, lastActivation: .enable(outcome))
 
         XCTAssertTrue(state.statusText.hasPrefix("Running on port 41830 · no agents configured\n"))
-        XCTAssertEqual(state.statusText.components(separatedBy: "\n").count, 11, "one summary line plus 10 detail lines")
+        XCTAssertEqual(state.statusText.components(separatedBy: "\n").count, 13, "one summary line plus 12 detail lines")
     }
 
     // MARK: - Idle status: token rotated (J5, c4-spec-notes item 9)
@@ -173,7 +177,8 @@ final class AgentIPCRowResolverTests: XCTestCase {
             codex: .failed(error("The ~/.codex/ directory does not exist")),
             openCode: .success,
             hermes: .success,
-            grok: .success
+            grok: .success,
+            momonga: .success
         )
         let outcome = IPCActivationOutcome.enabled(
             IPCActivationReport(port: 41830, config: config, hooks: allSuccessHooks(), tokenRotated: true)
@@ -183,7 +188,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
 
         XCTAssertEqual(
             state.statusText,
-            "Running on port 41830 · 9 of 10 configured\n" +
+            "Running on port 41830 · 11 of 12 configured\n" +
             "✗ Codex config: The ~/.codex/ directory does not exist\n" +
             tokenRenewedLine
         )
@@ -234,7 +239,8 @@ final class AgentIPCRowResolverTests: XCTestCase {
             codex: .success,
             openCode: .success,
             hermes: .success,
-            grok: .skipped(reason: "not configured")
+            grok: .skipped(reason: "not configured"),
+            momonga: .skipped(reason: "not configured")
         )
         let hooks = allSuccessHooks()
         let report = IPCDeactivationReport(config: config, hooks: hooks)

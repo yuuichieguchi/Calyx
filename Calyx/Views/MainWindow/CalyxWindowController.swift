@@ -2923,7 +2923,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         // Check if the target is an AI agent (same detection as sendReviewToAgent)
         let isAgent = activeTab.map { tab -> Bool in
             guard case .terminal = tab.content else { return false }
-            return Self.isAIAgentTitle(tab.title)
+            return AgentPaneTitle.isAgentTitle(tab.title)
         } ?? false
 
         controller.sendText(text)
@@ -6732,36 +6732,15 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         return seeds
     }
 
-    // MARK: - AI Agent Tab Detection
-
-    /// Returns true if a terminal tab title indicates it is running one of the
-    /// supported AI agents (Claude Code, Codex, OpenCode, Hermes, Grok).
-    /// Centralizes the title-substring check used by both compose and review
-    /// send paths. Keep the agent list in sync with `IPCConfigResult` axes.
-    ///
-    /// pi is deliberately absent. Its name is two characters, so a
-    /// case-insensitive substring match on it fires for ordinary titles
-    /// such as "npm run api" or any path holding "pi", and every one of
-    /// those panes would be offered as a send target. A pi pane still
-    /// reaches the Agents sidebar through its extension's own events,
-    /// which name the kind explicitly instead of guessing from a title.
-    private static func isAIAgentTitle(_ title: String) -> Bool {
-        title.localizedCaseInsensitiveContains("claude") ||
-        title.localizedCaseInsensitiveContains(AgentEntry.codexKind) ||
-        title.localizedCaseInsensitiveContains(AgentEntry.openCodeKind) ||
-        title.localizedCaseInsensitiveContains("hermes") ||
-        title.localizedCaseInsensitiveContains(AgentEntry.grokKind)
-    }
-
     private func sendReviewToAgent(_ payload: String) -> ReviewSendResult {
         // Find terminal tabs running a supported AI agent.
         let agentTabs = windowSession.groups.flatMap(\.tabs).filter {
             guard case .terminal = $0.content else { return false }
-            return Self.isAIAgentTitle($0.title)
+            return AgentPaneTitle.isAgentTitle($0.title)
         }
 
         guard !agentTabs.isEmpty else {
-            showIPCAlert(title: "No AI Agent", message: "No terminal tabs running Claude Code, Codex, OpenCode, Hermes, or Grok found. Start an AI agent first.")
+            showIPCAlert(title: "No AI Agent", message: "No terminal tabs running Claude Code, Codex, OpenCode, Hermes, Grok, or MomongaCode found. Start an AI agent first.")
             return .failed
         }
 

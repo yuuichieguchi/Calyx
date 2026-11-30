@@ -94,6 +94,7 @@ extension AgentEntry {
         case Self.grokKind: return "Grok"
         // pi's product name is lowercase.
         case Self.piKind: return "pi"
+        case Self.momongaKind: return "MomongaCode"
         default: return kind
         }
     }
@@ -122,6 +123,7 @@ extension AgentEntry {
     /// that value lives in a TypeScript string embedded in a Swift string
     /// constant, so it cannot reference this constant directly.
     static let piKind = "pi"
+    static let momongaKind = "momonga"
 }
 
 // MARK: - AgentEvent
@@ -203,6 +205,12 @@ struct AgentEvent: Sendable, Equatable {
     /// already ran, so recording it would only duplicate the edit its
     /// own `PreToolUse` already recorded.
     var editedFilePaths: [String] = []
+    var clientID: String? = nil
+    var runID: String? = nil
+    var clientPID: Int32? = nil
+    var clientStartedAt: String? = nil
+    var projectDir: String? = nil
+    var eventID: String? = nil
 
     /// Whether this event fired inside a subagent rather than the main
     /// thread. The ONLY subagent predicate in the codebase: `agentType`
@@ -247,8 +255,30 @@ struct AgentEvent: Sendable, Equatable {
                 hookEventName: hookEventName,
                 toolName: object["tool_name"] as? String,
                 toolInput: object["tool_input"]
-            )
+            ),
+            clientID: nonEmptyString(object["client_id"]),
+            runID: nonEmptyString(object["run_id"]),
+            clientPID: clientPID(object["client_pid"]),
+            clientStartedAt: nonEmptyString(object["client_started_at"]),
+            projectDir: nonEmptyString(object["project_dir"]),
+            eventID: nonEmptyString(object["event_id"])
         )
+    }
+
+    private static func nonEmptyString(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func clientPID(_ value: Any?) -> Int32? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !(number is NSDecimalNumber),
+              !CFNumberIsFloatType(number)
+        else { return nil }
+        let integer = number.int64Value
+        guard (1...Int64(Int32.max)).contains(integer) else { return nil }
+        return Int32(integer)
     }
 
     /// The single-line, redacted, capped, empty-mapped-to-nil summary for one
@@ -360,16 +390,17 @@ struct AgentEvent: Sendable, Equatable {
             return "UserPromptSubmit"
         case "pre_tool_use":
             return "PreToolUse"
-        case "post_tool_use", "post_tool_use_failure":
-            // A failed tool call still means the turn is running.
+        case "post_tool_use":
             return "PostToolUse"
+        case "post_tool_use_failure":
+            return "PostToolUseFailure"
         case "stop":
             guard let reason = object["reason"] as? String else { return "Stop" }
             return reason == grokTurnEndReason ? "Stop" : rawEventName
-        case "stop_failure", "stop_cancelled":
-            // Either runs instead of `stop` when a turn ends on an API
-            // error or without completing: the turn is over either way.
-            return "Stop"
+        case "stop_failure":
+            return "StopFailure"
+        case "stop_cancelled":
+            return "StopCancelled"
         case "session_end":
             return "SessionEnd"
         case "subagent_start":

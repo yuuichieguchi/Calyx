@@ -589,4 +589,44 @@ final class SubagentRegistryTests: XCTestCase {
         XCTAssertEqual(registry.children(of: parent).first?.lastToolSummary, "git status --short",
                        "An event that names no tool at all is not a tool event, so it neither records nor clears a summary")
     }
+
+    // MARK: - replaceChildren
+
+    private func child(_ agentID: String, parent: UUID, state: AgentState = .working) -> SubagentEntry {
+        SubagentEntry(
+            parentSurfaceID: parent, agentID: agentID, agentType: nil, state: state,
+            lastToolName: nil, lastToolSummary: nil, startedAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    func test_replaceChildren_replacesThatParentsChildrenWholesale_andLeavesOtherParentsAlone() {
+        let registry = SubagentRegistry()
+        let parent = UUID()
+        let other = UUID()
+        registry.handleHookEvent(
+            AgentEvent(hookEventName: "SubagentStart", sessionID: "s", cwd: nil, message: nil, agentID: "old"),
+            parentSurfaceID: parent
+        )
+        registry.handleHookEvent(
+            AgentEvent(hookEventName: "SubagentStart", sessionID: "s", cwd: nil, message: nil, agentID: "keep"),
+            parentSurfaceID: other
+        )
+
+        registry.replaceChildren(of: parent, with: [child("k2", parent: parent), child("k1", parent: parent, state: .blocked)])
+
+        XCTAssertEqual(registry.children(of: parent).map(\.agentID), ["k1", "k2"])
+        XCTAssertEqual(registry.children(of: parent).first?.state, .blocked)
+        XCTAssertEqual(registry.children(of: other).map(\.agentID), ["keep"])
+    }
+
+    func test_replaceChildren_withNoChildren_removesTheParentsKey() {
+        let registry = SubagentRegistry()
+        let parent = UUID()
+        registry.replaceChildren(of: parent, with: [child("k1", parent: parent)])
+
+        registry.replaceChildren(of: parent, with: [])
+
+        XCTAssertNil(registry.entries[parent])
+        XCTAssertEqual(registry.children(of: parent), [])
+    }
 }

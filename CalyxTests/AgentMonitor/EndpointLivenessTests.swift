@@ -76,4 +76,95 @@ final class EndpointLivenessTests: XCTestCase {
         XCTAssertNil(json["pid"] as? String)
         XCTAssertEqual(json["pidStart"] as? String, "Tue Oct 7 01:02:03 2026")
     }
+
+    // MARK: - startMilliseconds
+
+    func test_startMilliseconds_ofALiveChildProcess_isNearItsSpawnTime_andNilAfterItIsReaped() throws {
+        let before = Int64(Date().timeIntervalSince1970 * 1000)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["30"]
+        try process.run()
+        let after = Int64(Date().timeIntervalSince1970 * 1000)
+        defer { if process.isRunning { process.terminate() } }
+
+        let start = try XCTUnwrap(EndpointLiveness.startMilliseconds(ofPid: process.processIdentifier))
+        XCTAssertGreaterThanOrEqual(start, before - 1000)
+        XCTAssertLessThanOrEqual(start, after + 1000)
+
+        process.terminate()
+        process.waitUntilExit()
+
+        XCTAssertNil(EndpointLiveness.startMilliseconds(ofPid: process.processIdentifier))
+    }
+
+    func test_startMilliseconds_ofThisProcess_matchesKernProcStart() throws {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        XCTAssertEqual(sysctl(&mib, 4, &info, &size, nil, 0), 0, "precondition")
+        let tv = info.kp_proc.p_un.__p_starttime
+        let kernMs = Int64(tv.tv_sec) * 1000 + Int64(tv.tv_usec) / 1000
+
+        let start = try XCTUnwrap(EndpointLiveness.startMilliseconds(ofPid: getpid()))
+        XCTAssertLessThanOrEqual(abs(start - kernMs), 2000)
+        XCTAssertLessThanOrEqual(start, Int64(Date().timeIntervalSince1970 * 1000))
+    }
+
+    func test_startMilliseconds_ofThisProcess_hasTheSecondsCurrentPrints() throws {
+        let start = try XCTUnwrap(EndpointLiveness.startMilliseconds(ofPid: getpid()))
+        let seconds = start >= 0 ? start / 1000 : (start - 999) / 1000
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        XCTAssertEqual(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds))),
+                       try XCTUnwrap(EndpointLiveness.current()).startText)
+    }
+
+    func test_startMilliseconds_fromSecondsAndMicroseconds_floorsInIntegers() {
+        let cases: [(UInt64, UInt64, Int64)] = [
+            (2_150_784_492, 2000, 2_150_784_492_002),
+            (8_783_607_853, 3999, 8_783_607_853_003),
+            (1_077_404_185, 999, 1_077_404_185_000),
+            (1_077_404_185, 1000, 1_077_404_185_001),
+            (0, 999, 0),
+        ]
+        for (seconds, microseconds, expected) in cases {
+            XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: seconds, microseconds: microseconds), expected,
+                           "\(seconds) s \(microseconds) us")
+        }
+    }
+
+    func test_startMilliseconds_fromSecondsAndMicroseconds_unrepresentable_isInt64Min() {
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: UInt64.max, microseconds: 0), Int64.min)
+    }
+
+    func test_startMilliseconds_microsecondsAboveInt64Max_whoseResultFits_isTheResult() {
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: 0, microseconds: 9_223_372_036_854_775_808),
+                       9_223_372_036_854_775)
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: 0, microseconds: UInt64.max),
+                       18_446_744_073_709_551)
+    }
+
+    func test_startMilliseconds_resultExactlyInt64Max_isInt64Max_andOnePastIsInt64Min() {
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: 9_223_372_036_854_775, microseconds: 807_999),
+                       Int64.max)
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: 9_223_372_036_854_775, microseconds: 808_000),
+                       Int64.min)
+    }
+
+    func test_startMilliseconds_secondsTimesThousandOverflowingUInt64_isInt64Min() {
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: UInt64.max / 1000 + 1, microseconds: 0), Int64.min)
+    }
+
+    func test_startMilliseconds_fromSecondsAndMicroseconds_nearInt64Max_doesNotTrap() {
+        let seconds = UInt64(Int64.max / 1000)
+        let exact = Int64.max / 1000
+        let (product, overflowA) = exact.multipliedReportingOverflow(by: 1000)
+        let (sum, overflowB) = product.addingReportingOverflow(999)
+        let expected = overflowA || overflowB ? Int64.min : sum
+        XCTAssertEqual(expected, Int64.min, "precondition: 9223372036854775999 exceeds Int64.max")
+        XCTAssertEqual(EndpointLiveness.startMilliseconds(seconds: seconds, microseconds: 999_999), expected)
+    }
 }

@@ -901,6 +901,121 @@ final class AgentEventTests: XCTestCase {
             XCTAssertFalse(summary.hasSuffix(","), "value of \(valueLength) characters")
         }
     }
+
+    // MARK: - MomongaCode client fields
+
+    func test_decode_momongaClientFields_areRead() throws {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+        {"hook_event_name":"PreToolUse","session_id":"s1","client_id":"0190c-a","run_id":"r1",
+         "event_id":"019ac3f0-5a1e-7c3b-8d2e-4f6a7b8c9d0E",
+         "client_pid":4242,"client_started_at":"2026-11-28T10:00:00.500Z","project_dir":"/repo"}
+        """)))
+        XCTAssertEqual(event.clientID, "0190c-a")
+        XCTAssertEqual(event.runID, "r1")
+        XCTAssertEqual(event.eventID, "019ac3f0-5a1e-7c3b-8d2e-4f6a7b8c9d0E")
+        XCTAssertEqual(event.clientPID, Int32(4242))
+        XCTAssertEqual(event.clientStartedAt, "2026-11-28T10:00:00.500Z")
+        XCTAssertEqual(event.projectDir, "/repo")
+    }
+
+    func test_decode_momongaClientFields_absent_areNil() throws {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json(#"{"hook_event_name":"Stop"}"#)))
+        XCTAssertNil(event.clientID)
+        XCTAssertNil(event.runID)
+        XCTAssertNil(event.eventID)
+        XCTAssertNil(event.clientPID)
+        XCTAssertNil(event.clientStartedAt)
+        XCTAssertNil(event.projectDir)
+    }
+
+    func test_decode_momongaClientFields_emptyStrings_areNil() throws {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+        {"hook_event_name":"Stop","client_id":"","run_id":"","event_id":"","client_started_at":"","project_dir":""}
+        """)))
+        XCTAssertNil(event.clientID)
+        XCTAssertNil(event.runID)
+        XCTAssertNil(event.eventID)
+        XCTAssertNil(event.clientStartedAt)
+        XCTAssertNil(event.projectDir)
+    }
+
+    func test_decode_momongaClientFields_wrongTypes_areNil() throws {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+        {"hook_event_name":"Stop","client_id":7,"run_id":["r1"],"event_id":42,"client_pid":"4242",
+         "client_started_at":1764324000,"project_dir":{"path":"/repo"}}
+        """)))
+        XCTAssertNil(event.clientID)
+        XCTAssertNil(event.runID)
+        XCTAssertNil(event.eventID)
+        XCTAssertNil(event.clientPID)
+        XCTAssertNil(event.clientStartedAt)
+        XCTAssertNil(event.projectDir)
+    }
+
+    func test_decode_eventID_nonStringValues_areNil() throws {
+        for literal in ["true", "1.5", "null", #"["019ac3f0-5a1e-7c3b-8d2e-4f6a7b8c9d0e"]"#, #"{"id":"e1"}"#] {
+            let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+            {"hook_event_name":"Stop","client_id":"c-a","event_id":\(literal)}
+            """)), literal)
+            XCTAssertEqual(event.clientID, "c-a", literal)
+            XCTAssertNil(event.eventID, literal)
+        }
+    }
+
+    private func decodedClientPID(_ literal: String) throws -> Int32? {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+        {"hook_event_name":"Stop","client_id":"c-a","run_id":"r1","client_pid":\(literal),
+         "client_started_at":"2026-11-28T10:00:00.500Z","project_dir":"/repo"}
+        """)), literal)
+        XCTAssertEqual(event.clientID, "c-a", literal)
+        XCTAssertEqual(event.runID, "r1", literal)
+        XCTAssertEqual(event.clientStartedAt, "2026-11-28T10:00:00.500Z", literal)
+        XCTAssertEqual(event.projectDir, "/repo", literal)
+        return event.clientPID
+    }
+
+    func test_decode_clientPID_integerLiteralsInRange_areRead() throws {
+        XCTAssertEqual(try decodedClientPID("12345"), Int32(12345))
+        XCTAssertEqual(try decodedClientPID("2147483647"), Int32(2_147_483_647))
+        XCTAssertEqual(try decodedClientPID("1"), Int32(1))
+    }
+
+    func test_decode_clientPID_nonIntegerLiteralsOrOutOfRange_areNil() throws {
+        let rejected = [
+            "12345.0", "12345.0000000000001", "2147483647.0000000001", "2147483646.9999999999",
+            "1e2", "1.5", "2147483648", "0", "-1", "-2147483648", #""123""#, "true",
+        ]
+        for literal in rejected {
+            XCTAssertNil(try decodedClientPID(literal), literal)
+        }
+    }
+
+    func test_decode_clientPID_underflowingExponent_isNilOrTheBodyIsRejected() throws {
+        let body = #"{"hook_event_name":"Stop","client_id":"c-a","client_pid":1e-400}"#
+        if (try? JSONSerialization.jsonObject(with: json(body))) == nil {
+            XCTAssertNil(AgentEvent.decode(from: json(body)))
+        } else {
+            let event = try XCTUnwrap(AgentEvent.decode(from: json(body)))
+            XCTAssertEqual(event.clientID, "c-a")
+            XCTAssertNil(event.clientPID)
+        }
+    }
+
+    func test_decode_grokShapedPayload_doesNotReadTheMomongaClientFields() throws {
+        let event = try XCTUnwrap(AgentEvent.decode(from: json("""
+        {"hookEventName":"stop","reason":"end_turn","sessionId":"g1","client_id":"c-a","run_id":"r1",
+         "event_id":"019ac3f0-5a1e-7c3b-8d2e-4f6a7b8c9d0e","eventId":"019ac3f0-5a1e-7c3b-8d2e-4f6a7b8c9d0e",
+         "client_pid":4242,"client_started_at":"2026-11-28T10:00:00.500Z","project_dir":"/repo",
+         "clientId":"c-a","runId":"r1","clientPid":4242,"projectDir":"/repo"}
+        """)))
+        XCTAssertEqual(event.hookEventName, "Stop", "precondition: the Grok path decoded it")
+        XCTAssertNil(event.clientID)
+        XCTAssertNil(event.runID)
+        XCTAssertNil(event.eventID)
+        XCTAssertNil(event.clientPID)
+        XCTAssertNil(event.clientStartedAt)
+        XCTAssertNil(event.projectDir)
+    }
 }
 
 // MARK: - AgentToolSummary.singleLineSummary redaction before the cap

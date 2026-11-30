@@ -157,6 +157,30 @@ final class ApprovalHookScriptTests: XCTestCase {
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
     }
 
+    private func executableLines(ofKindPathResolvedWith resolution: String) -> [String] {
+        ApprovalHookScript.scriptBody
+            .replacingOccurrences(of: AgentEndpointFile.shellResolution(kindVariable: "kind"), with: resolution)
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
+    private var processLivenessPathLines: [String] {
+        executableLines(ofKindPathResolvedWith: AgentEndpointFile.shellResolution)
+    }
+
+    private var challengePathLines: [String] {
+        executableLines(ofKindPathResolvedWith: AgentEndpointFile.shellChallengeResolution)
+    }
+
+    private var challengeCurlLines: [String] {
+        let lines = challengePathLines
+        guard let start = lines.firstIndex(of: #"liveness_proof=$(curl -s -m 2 --fail \"#),
+              let end = lines.firstIndex(of: #""http://127.0.0.1:$port/liveness" < /dev/null) || exit 0"#),
+              start < end else { return [] }
+        return Array(lines[start...end])
+    }
+
     private func firstIndex(
         of description: String,
         from start: Int = 0,
@@ -274,22 +298,37 @@ final class ApprovalHookScriptTests: XCTestCase {
     }
 
     func test_scriptBody_readsBlocksComputesNonceAndSendsItAsTheFifthHeader() throws {
-        let lines = executableLines
-        XCTAssertEqual(lines.filter { $0.hasPrefix("proof_inner=") || $0.hasPrefix("proof_outer=") }, [
+        let blockReads = [
             #"proof_inner=$(sed -n 's/.*"wakeProofInner"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$endpoint_file")"#,
             #"proof_outer=$(sed -n 's/.*"wakeProofOuter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$endpoint_file")"#,
-        ])
-        XCTAssertTrue(lines.contains(#"if [ -z "$proof_inner" ] || [ -z "$proof_outer" ]; then"#))
-        XCTAssertTrue(lines.contains("nonce=$(uuidgen) || exit 0"))
-        XCTAssertTrue(lines.contains(#"nonce=$(printf '%s' "$nonce" | tr 'abcdef' 'ABCDEF')"#))
-        XCTAssertTrue(lines.contains(#"if [ -z "$nonce" ]; then"#))
-        XCTAssertEqual(lines.filter { $0.hasPrefix("-H ") }, [
+        ]
+        let approvalHeaders = [
             #"-H "Authorization: Bearer $token" \"#,
             #"-H "X-Calyx-Surface-ID: ${CALYX_SESSION_ID:-$CALYX_SURFACE_ID}" \"#,
             #"-H "X-Calyx-Agent-Kind: $kind" \"#,
             #"-H "Content-Type: application/json" \"#,
             #"-H "X-Calyx-Approval-Nonce: $nonce" \"#,
-        ], "five headers, the nonce header fifth (spec C.3 G3)")
+        ]
+        let livenessHeader = #"-H "X-Calyx-Liveness-Nonce: $nonce" \"#
+        for (lines, readsPerBlock, headers) in [
+            (processLivenessPathLines, 1, approvalHeaders),
+            (challengePathLines, 2, [livenessHeader] + approvalHeaders),
+        ] {
+            XCTAssertEqual(lines.filter { $0.hasPrefix("proof_inner=") || $0.hasPrefix("proof_outer=") },
+                           Array([[String]](repeating: blockReads, count: readsPerBlock).joined()))
+            XCTAssertTrue(lines.contains(#"if [ -z "$proof_inner" ] || [ -z "$proof_outer" ]; then"#))
+            XCTAssertTrue(lines.contains("nonce=$(uuidgen) || exit 0"))
+            XCTAssertTrue(lines.contains(#"nonce=$(printf '%s' "$nonce" | tr 'abcdef' 'ABCDEF')"#))
+            XCTAssertTrue(lines.contains(#"if [ -z "$nonce" ]; then"#))
+            XCTAssertEqual(lines.filter { $0.hasPrefix("-H ") }, headers,
+                           "five approval headers, the nonce header fifth (spec C.3 G3); the momonga path " +
+                           "first sends only the liveness nonce")
+        }
+        XCTAssertEqual(challengeCurlLines, [
+            #"liveness_proof=$(curl -s -m 2 --fail \"#,
+            livenessHeader,
+            #""http://127.0.0.1:$port/liveness" < /dev/null) || exit 0"#,
+        ], "the liveness challenge carries the nonce only, never the token")
     }
 
     func test_scriptBody_curlCapsTheResponseAtTheSignedMaximum() throws {
@@ -366,9 +405,14 @@ final class ApprovalHookScriptTests: XCTestCase {
     }
 
     func test_scriptBody_everyGrepIsLocaleFixedExtendedQuietWholeLine() {
-        let greps = executableLines.filter { $0.contains("grep") }
-        XCTAssertEqual(greps.count, 2, "the proof and the computed HMAC are each checked once")
-        for line in greps {
+        let livenessGrep = #"if ! printf '%s\n' "$liveness_proof" | LC_ALL=C grep -Eqx '[0-9a-f]{64}'; then"#
+        let processGreps = processLivenessPathLines.filter { $0.contains("grep") }
+        XCTAssertEqual(processGreps.count, 2, "the proof and the computed HMAC are each checked once")
+        let challengeGreps = challengePathLines.filter { $0.contains("grep") }
+        XCTAssertEqual(challengeGreps.count, 3, "the momonga path also checks the liveness proof once")
+        XCTAssertEqual(challengeGreps.first, livenessGrep)
+        XCTAssertEqual(Array(challengeGreps.dropFirst()), processGreps)
+        for line in executableLines where line.contains("grep") {
             XCTAssertTrue(line.contains("LC_ALL=C grep -Eqx '[0-9a-f]{64}'"), "found: \(line)")
         }
     }
@@ -470,15 +514,35 @@ final class ApprovalHookScriptTests: XCTestCase {
     }
 
     func test_scriptBody_noUnpipedPrintf_noStdoutBeforeTheCurlExitCheck() throws {
-        let unpipedPrints = executableLines.filter {
-            ($0.contains("printf") || $0.contains("echo")) && !$0.contains("|")
+        let approvalMessage = #"printf 'approval\n%s\n' "$nonce""#
+        let livenessMessage = #"printf 'liveness\n%s' "$nonce""#
+        for (lines, expected) in [
+            (processLivenessPathLines, [approvalMessage]),
+            (challengePathLines, [livenessMessage, approvalMessage]),
+        ] {
+            let unpipedPrints = lines.filter {
+                ($0.contains("printf") || $0.contains("echo")) && !$0.contains("|")
+            }
+            XCTAssertEqual(unpipedPrints, expected,
+                           "the only unpiped printfs are HMAC message prefixes, each inside a computed=$( group " +
+                           "whose output is piped into openssl")
+            let groupStarts = lines.indices.filter { lines[$0] == "computed=$(" }
+            XCTAssertEqual(groupStarts.count, expected.count)
+            for start in groupStarts {
+                let end = try XCTUnwrap(lines[start...].firstIndex(of: ")"))
+                XCTAssertEqual(lines[end - 1], "} | openssl dgst -sha256 -binary | xxd -p -c 64")
+            }
+            for printLine in Set(expected) {
+                for index in lines.indices where lines[index] == printLine {
+                    let start = try XCTUnwrap(groupStarts.last { $0 < index }, printLine)
+                    let end = try XCTUnwrap(lines[start...].firstIndex(of: ")"))
+                    XCTAssertLessThan(index, end, "\(printLine) sits inside the computed=$( group")
+                }
+            }
+            let check = try XCTUnwrap(lines.firstIndex(of: #"if [ "$curl_exit" != 0 ]; then"#))
+            XCTAssertFalse(lines[..<check].contains { $0.contains("head -c") || $0.contains("tail -c") },
+                           "the response file is not read before curl's exit status is checked")
         }
-        XCTAssertEqual(unpipedPrints, [#"printf 'approval\n%s\n' "$nonce""#],
-                       "the only unpiped printf is the HMAC message prefix, inside the computed=$( group " +
-                       "whose output is piped into openssl")
-        let check = try firstIndex(of: "the curl_exit check") { $0 == #"if [ "$curl_exit" != 0 ]; then"# }
-        XCTAssertFalse(executableLines[..<check].contains { $0.contains("head -c") || $0.contains("tail -c") },
-                       "the response file is not read before curl's exit status is checked")
     }
 
     /// Success path by real execution: a one-line JSON body from curl

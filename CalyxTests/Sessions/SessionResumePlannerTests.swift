@@ -69,6 +69,24 @@ final class SessionResumePlannerTests: XCTestCase {
                      "Adding Grok must not accidentally hand every remaining kind a resume command")
     }
 
+    func test_resumeCommand_momonga_buildsExpectedShape() {
+        XCTAssertEqual(
+            SessionResumePlanner.resumeCommand(agentKind: "momonga", agentSessionID: "abc-123"),
+            "momonga --resume abc-123"
+        )
+    }
+
+    func test_resumeCommand_momonga_emptyAgentSessionID_returnsNil() {
+        XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: "momonga", agentSessionID: ""))
+    }
+
+    func test_resumeCommand_remainingKinds_stillHaveNoResumeCommand() {
+        for kind in [AgentEntry.codexKind, AgentEntry.openCodeKind, AgentEntry.hermesKind, AgentEntry.piKind,
+                     "Momonga", "momonga-code", "MomongaCode"] {
+            XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: kind, agentSessionID: "abc-123"), kind)
+        }
+    }
+
     // MARK: - initialInput
 
     func test_initialInput_proposeMode_hasNoTrailingNewline() {

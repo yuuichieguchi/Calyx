@@ -4,7 +4,7 @@
 // The single seam every Calyx-owned and agent-owned config path resolves
 // against: AppSupportDirectory (agent-endpoint.json, config-write locks)
 // and AgentToolPaths (~/.claude, ~/.codex, ~/.config/opencode, ~/.grok,
-// ~/.pi/agent, ~/.hermes) both consult `testRoot` before falling back to
+// ~/.pi/agent, ~/.hermes, ~/.momonga) both consult `testRoot` before falling back to
 // the real Application Support directory / NSHomeDirectory(). Resolving
 // every one of those paths through one seam, rather than each type
 // carrying its own private redirect (as AppSupportDirectory.locksPath
