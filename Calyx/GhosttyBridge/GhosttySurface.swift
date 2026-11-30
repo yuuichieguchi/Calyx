@@ -29,6 +29,12 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
         let len: UInt64
     }
 
+    #if DEBUG
+    static var surfaceFreeFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceFree
+    #else
+    static let surfaceFreeFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceFree
+    #endif
+
     /// Unique identifier for this surface.
     let id = UUID()
 
@@ -164,14 +170,21 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
         logger.info("Surface created: \(self.id)")
     }
 
-    deinit {
-        // Surface must be freed on the main actor. Since deinit may run off main,
-        // capture the surface value and dispatch.
-        if let surface {
-            Task.detached { @MainActor in
-                GhosttyFFI.surfaceFree(surface)
-            }
-        }
+    #if DEBUG
+    init(surfaceForTesting surface: ghostty_surface_t, view: SurfaceView) {
+        self.surfaceView = view
+        self.surface = surface
+    }
+    #endif
+
+    func freeSurface() {
+        guard let surface else { return }
+        Self.surfaceFreeFunction(surface)
+        self.surface = nil
+    }
+
+    isolated deinit {
+        freeSurface()
     }
 
     // MARK: - Size & Scale
