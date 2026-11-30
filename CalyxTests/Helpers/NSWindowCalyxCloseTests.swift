@@ -40,7 +40,7 @@
 //     is a regression guard: "the delegate was
 //     never queried" is trivially true against the same empty stub. It
 //     protects the OTHER half of the contract — that a sheet must never
-//     be closed by Cmd+W (`ClipboardConfirmationController` presents a
+//     be closed by Cmd+W (`ClipboardConfirmationSheet` presents a
 //     sheet holding an in-flight libghostty clipboard request; skipping
 //     its own `endSheet` would leave that surface waiting forever) —
 //     against a future implementation that navigates straight to
@@ -134,7 +134,7 @@ final class NSWindowCalyxCloseTests: XCTestCase {
         XCTAssertEqual(
             delegate.windowShouldCloseCallCount, 0,
             "A window presented as a sheet must never be closed by Cmd+W via windowShouldClose/performClose — " +
-            "ClipboardConfirmationController's sheet holds an in-flight libghostty clipboard request that only " +
+            "ClipboardConfirmationSheet's sheet holds an in-flight libghostty clipboard request that only " +
             "its own explicit endSheet may resolve; skipping it leaves the surface waiting forever"
         )
     }

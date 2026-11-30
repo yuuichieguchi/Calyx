@@ -116,14 +116,9 @@ final class SessionReconnectAttemptResetTimingTests: XCTestCase {
         // ever reaching the surface-creation hook this test targets.
         // The path need not exist: the hook below intercepts before
         // any command is ever actually executed.
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let newSurfaceID = UUID()

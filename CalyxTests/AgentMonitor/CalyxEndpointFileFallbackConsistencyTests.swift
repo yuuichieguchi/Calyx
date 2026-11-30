@@ -28,6 +28,13 @@ import XCTest
 
 final class CalyxEndpointFileFallbackConsistencyTests: XCTestCase {
 
+    private var fishBodyWithTestMarker: String {
+        let markerPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CalyxEndpointFileFallbackConsistencyTests-\(UUID().uuidString)")
+            .appendingPathComponent("command-tracking-enabled").path
+        return ShellIntegrationInstaller.fishIntegrationBody(markerPath: markerPath)
+    }
+
     // MARK: - Every generated body references CALYX_ENDPOINT_FILE
 
     func test_everyGeneratedBody_referencesCalyxEndpointFile() {
@@ -38,7 +45,7 @@ final class CalyxEndpointFileFallbackConsistencyTests: XCTestCase {
             ("OpenCodePluginManager", OpenCodePluginManager.scriptBody),
             ("PiExtensionManager", PiExtensionManager.scriptBody),
             ("ShellIntegrationInstaller.calyxZshBody", ShellIntegrationInstaller.calyxZshBody),
-            ("ShellIntegrationInstaller.fishIntegrationBody", ShellIntegrationInstaller.fishIntegrationBody),
+            ("ShellIntegrationInstaller.fishIntegrationBody", fishBodyWithTestMarker),
         ]
 
         for (name, body) in bodies {
@@ -55,7 +62,7 @@ final class CalyxEndpointFileFallbackConsistencyTests: XCTestCase {
             ("ApprovalHookScript", ApprovalHookScript.scriptBody),
             ("IPCWakeHookScript", IPCWakeHookScript.scriptBody),
             ("ShellIntegrationInstaller.calyxZshBody", ShellIntegrationInstaller.calyxZshBody),
-            ("ShellIntegrationInstaller.fishIntegrationBody", ShellIntegrationInstaller.fishIntegrationBody),
+            ("ShellIntegrationInstaller.fishIntegrationBody", fishBodyWithTestMarker),
         ]
 
         for (name, body) in shellBodies {

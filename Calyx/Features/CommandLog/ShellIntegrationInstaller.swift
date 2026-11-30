@@ -125,6 +125,8 @@ enum ShellIntegrationInstaller {
 
     [[ -n "${CALYX_SURFACE_ID:-}" || -n "${CALYX_SESSION_ID:-}" ]] || return 0
 
+    'builtin' 'typeset' '-g' _calyx_tracking_marker="${${(%):-%x}:A:h}/\(trackingMarkerFileName)"
+
     'builtin' 'zmodload' 'zsh/datetime' 2>/dev/null || return 0
 
     _calyx_post() {
@@ -158,6 +160,8 @@ enum ShellIntegrationInstaller {
     }
 
     _calyx_preexec() {
+        unset _calyx_cmd_active
+        [[ -e "$_calyx_tracking_marker" ]] || return 0
         'builtin' 'typeset' '-g' '_calyx_cmd_active=1'
         'builtin' 'typeset' '-g' _calyx_cmd_id="$$-${EPOCHREALTIME/./}-$RANDOM"
         local command_b64 cwd_b64
@@ -185,68 +189,44 @@ enum ShellIntegrationInstaller {
     return 0
     """
 
-    /// Installed at `<root>/fish/vendor_conf.d/calyx-integration.fish`.
-    /// fish's own vendor conf.d convention auto-sources this once `<root>`
-    /// is on XDG_DATA_DIRS -- no ZDOTDIR-style relay needed, unlike zsh.
-    /// Registers `fish_preexec`/`fish_postexec` event handlers (fish's
-    /// own hook mechanism; both events pass the commandline as `$argv[1]`
-    /// and are never emitted for an empty Enter, confirmed against
-    /// fish's own shipped documentation) mirroring calyx.zsh's shape:
-    /// same fail-open guard, same agent-endpoint.json sed-extraction,
-    /// same bounded-synchronous curl (`--connect-timeout 0.1 --max-time
-    /// 0.3`; see calyxZshBody's doc for why the start POST must be
-    /// synchronous rather than backgrounded), same base64 encoding
-    /// (`command base64 | string join ''`, fish's own idiom for
-    /// flattening base64's multi-line output back to one line, playing
-    /// the same role as zsh's `tr -d '\\n'`).
-    ///
-    /// One documented tradeoff: fish has no portable sub-second clock
-    /// without a non-default `date` build (GNU date's `%N`), unlike
-    /// zsh's `EPOCHREALTIME`. `ts` here is `` `date +%s` `` (whole
-    /// seconds) `* 1000`, which is a plausible epoch-millisecond value
-    /// (passes `CommandEvent.decode`'s range check) but loses
-    /// sub-second precision for fish-tracked commands specifically --
-    /// acceptable since nothing downstream needs sub-second resolution
-    /// on duration.
-    ///
-    /// A second tradeoff, in `_calyx_postexec`: unlike zsh, whose native
-    /// `$?` already reports `128 + signal` after a Ctrl-Z suspend,
-    /// fish's own `$status` inside `fish_postexec` keeps the PREVIOUS
-    /// real command's exit code across a suspend (measured directly
-    /// against the installed fish binary -- a fresh shell reports 0, a
-    /// shell with a prior failure keeps reporting that prior code).
-    /// `_calyx_postexec` therefore consults fish's own `jobs` builtin --
-    /// no `--stopped` filter exists, so its `State` column
-    /// (`running`/`stopped`, header omitted inside a command
-    /// substitution, columns tab-separated -- verified against the
-    /// installed fish binary) is matched directly -- and, whenever any
-    /// job is stopped, adds a separate `"suspended":true` field to the
-    /// posted JSON body rather than touching `$status`. `exit_code`
-    /// therefore always carries fish's own real value, and
-    /// `AgentRegistry.handlePaneCommandFinished` excludes the event from
-    /// settling the row through this flag rather than through
-    /// `exitCode` (see that method's own doc comment for both routes).
-    /// That "any job" scope is deliberate, not an oversight: fish
-    /// exposes no way to attribute a stopped job to the specific command
-    /// that just finished, so while any stopped job lingers in the pane,
-    /// a later, unrelated command's own end event carries the flag too.
-    /// The resulting failure mode is that later command's row staying
-    /// live rather than settling to `.done` -- the same safe direction
-    /// `AgentRegistry.stopSignals`' own doc comment describes, never the
-    /// reverse. Because `exit_code` is never touched by this branch,
-    /// that later command's own `CommandLogStore` record still logs its
-    /// own real exit code -- the command log is no longer a second
-    /// consequence of this cross-command scope, only the Agents row is.
-    ///
-    /// One case this cannot fix: for the SUSPENDED command's own end
-    /// event, `$status` is still whatever fish last held before that
-    /// command ran, since the command hasn't exited, only stopped --
-    /// there is no real exit code yet for `_calyx_postexec` to report.
-    /// That single record logs a code that does not describe it. This
-    /// is fish's own semantics, not a choice this design makes: nothing
-    /// available to `_calyx_postexec` can recover a value fish itself
-    /// never computed.
-    static let fishIntegrationBody = """
+    static func fishIntegrationBody(markerPath: String) -> String {
+        fishIntegrationTemplate.replacingOccurrences(of: fishMarkerPlaceholder, with: fishSingleQuoted(markerPath))
+    }
+
+    private static let trackingMarkerFileName = "command-tracking-enabled"
+    private static let fishMarkerPlaceholder = "@CALYX_TRACKING_MARKER@"
+
+    private static func fishSingleQuoted(_ text: String) -> String {
+        var quoted = String.UnicodeScalarView()
+        quoted.append("'")
+        for scalar in text.unicodeScalars {
+            if scalar == "\\" || scalar == "'" {
+                quoted.append("\\")
+            }
+            quoted.append(scalar)
+        }
+        quoted.append("'")
+        return String(quoted)
+    }
+
+    static func trackingMarkerPath(in directory: URL) -> URL {
+        directory.appendingPathComponent("zsh").appendingPathComponent(trackingMarkerFileName)
+    }
+
+    static func createTrackingMarker(inDirectory directory: URL) throws {
+        try Data().write(to: trackingMarkerPath(in: directory))
+    }
+
+    static func removeTrackingMarker(inDirectory directory: URL) throws {
+        guard isTrackingMarkerPresent(inDirectory: directory) else { return }
+        try FileManager.default.removeItem(at: trackingMarkerPath(in: directory))
+    }
+
+    static func isTrackingMarkerPresent(inDirectory directory: URL) -> Bool {
+        FileManager.default.fileExists(atPath: trackingMarkerPath(in: directory).path)
+    }
+
+    private static let fishIntegrationTemplate = """
     status --is-interactive; or return 0
 
     if not set -q CALYX_SURFACE_ID; and not set -q CALYX_SESSION_ID
@@ -286,15 +266,10 @@ enum ShellIntegrationInstaller {
     end
 
     function _calyx_preexec --on-event fish_preexec
-        # fish_preexec does fire for a whitespace-only line (unlike a
-        # truly empty one) -- guard against posting a noise record for it.
-        # $argv[1] can span multiple lines (a multi-line command), so its
-        # trimmed value must be captured into a variable first: passing
-        # the command-substitution directly as `test -n (...)` splits a
-        # multi-line result across several arguments, which `test`
-        # rejects with "unexpected argument".
+        set -e _calyx_cmd_active
         set -l trimmed (string trim -- "$argv[1]")
         test -n "$trimmed"; or return 0
+        test -e @CALYX_TRACKING_MARKER@; or return 0
         set -g _calyx_cmd_active 1
         set -g _calyx_cmd_id "$fish_pid-"(date +%s000)"-"(random)
         set -l command_b64 (printf '%s' "$argv[1]" | command base64 | string join '')
@@ -309,7 +284,7 @@ enum ShellIntegrationInstaller {
         set -e _calyx_cmd_active
         set -l suspended_field ""
         # Any job left stopped right now matches here, not only one
-        # this command itself started -- see fishIntegrationBody's own
+        # this command itself started -- see fishIntegrationBody(markerPath:)'s own
         # doc comment for why that cross-command scope is deliberate.
         string match -qr '\\tstopped\\t' -- (jobs 2>/dev/null); and set suspended_field ",\\"suspended\\":true"
         set -l ts (math (date +%s) "*" 1000)
@@ -347,8 +322,7 @@ enum ShellIntegrationInstaller {
     /// leaving mtime untouched) but still restores the file's mode to
     /// 0644 if it has drifted (e.g. a user `chmod`); a body that
     /// actually differs still overwrites, at 0644, exactly as before.
-    /// Returns `directory` itself, so callers can chain straight into
-    /// CalyxShellIntegrationEnvironment.apply(rootDirectory:).
+    /// Returns `directory` itself. Never creates the tracking marker.
     static func install(toDirectory directory: URL) throws -> URL {
         let fm = FileManager.default
         let zshDirectory = directory.appendingPathComponent("zsh")
@@ -358,7 +332,7 @@ enum ShellIntegrationInstaller {
 
         try write(zshenvBody, to: zshenvPath(in: directory))
         try write(calyxZshBody, to: calyxZshPath(in: directory))
-        try write(fishIntegrationBody, to: fishIntegrationPath(in: directory))
+        try write(fishIntegrationBody(markerPath: trackingMarkerPath(in: directory).path), to: fishIntegrationPath(in: directory))
 
         return directory
     }

@@ -104,9 +104,9 @@ final class AppDelegateRecoverPreservedSessionCorruptSnapshotTests: XCTestCase {
             .appendingPathComponent("AppDelegateRecoverPreservedSessionCorruptSnapshotTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let resolvedDir = dir.resolvingSymlinksInPath()
-        setenv("CALYX_UITEST_SESSION_DIR", resolvedDir.path, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_UITEST_SESSION_DIR", resolvedDir.path)
         addTeardownBlock {
-            unsetenv("CALYX_UITEST_SESSION_DIR")
+            LaunchEnvironment._removeOverrideForTesting("CALYX_UITEST_SESSION_DIR")
             try? FileManager.default.removeItem(at: resolvedDir)
         }
 

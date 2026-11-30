@@ -23,6 +23,8 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
     private var terminalSize: QuickTerminalSize = QuickTerminalSize()
     private var quickTerminalScreen: QuickTerminalScreen = .main
     nonisolated(unsafe) private var hiddenDock: HiddenDock?
+    private let clipboardSheet = ClipboardConfirmationSheet()
+    private lazy var clipboardPresenter = ClipboardConfirmationPresenter(host: self)
 
     override init() {
         super.init()
@@ -223,6 +225,7 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
                    let surfaceView = tab.registry.view(for: surfaceID) {
                     window.makeFirstResponder(surfaceView)
                 }
+                self.presentPendingClipboardConfirmationForFocusedSurface()
 
                 if !NSApp.isActive {
                     NSApp.activate(ignoringOtherApps: true)
@@ -285,8 +288,15 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
         }
     }
 
+    nonisolated func windowDidBecomeKey(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            presentPendingClipboardConfirmationForFocusedSurface()
+        }
+    }
+
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
+            clipboardPresenter.windowWillClose(surfaces: ownedSurfaceControllers)
             if visible {
                 animateOut()
             }
@@ -405,6 +415,7 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
     func handleSurfaceClosed() {
         guard let closingTab = tab else { return }
         let surfaceIDs = closingTab.registry.allIDs
+        ownedSurfaceControllers.forEach(clipboardPresenter.surfaceWillLeave)
 
         tab = nil
         splitContainerView = nil
@@ -442,5 +453,63 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
             Dock.autoHideEnabled = previousAutoHide
             hidden = false
         }
+    }
+}
+
+extension QuickTerminalController: ClipboardConfirmationHost {
+    func clipboardConfirmationPresenter(for surface: GhosttySurfaceController) -> ClipboardConfirmationPresenter? {
+        guard owns(surface) else { return nil }
+        return clipboardPresenter
+    }
+
+    func tabID(of surface: GhosttySurfaceController) -> UUID? {
+        owns(surface) ? tab?.id : nil
+    }
+
+    func isFocused(_ surface: GhosttySurfaceController) -> Bool {
+        guard quickWindow?.isKeyWindow == true, owns(surface) else { return false }
+        return surface.surfaceView?.focused == true
+    }
+
+    var focusedSurface: GhosttySurfaceController? {
+        guard let tab, let focusedID = tab.splitTree.focusedLeafID else { return nil }
+        return tab.registry.controller(for: focusedID)
+    }
+
+    func isBellRinging(_ surface: GhosttySurfaceController) -> Bool {
+        surface.surfaceView?.bellRinging ?? false
+    }
+
+    func ringBell(_ surface: GhosttySurfaceController) {
+        NotificationCenter.default.post(name: .ghosttyRingBell, object: surface.surfaceView)
+    }
+
+    func presentSheet(_ token: ClipboardConfirmationToken) {
+        clipboardSheet.present(token, in: quickWindow) { [weak self] action in
+            self?.clipboardPresenter.resolveSheet(action)
+        }
+    }
+
+    func replaceSheet(with token: ClipboardConfirmationToken) {
+        clipboardSheet.replace(with: token)
+    }
+
+    func dismissSheet() {
+        clipboardSheet.dismiss(from: quickWindow)
+    }
+
+    private var ownedSurfaceControllers: [GhosttySurfaceController] {
+        guard let tab else { return [] }
+        return tab.registry.allIDs.compactMap(tab.registry.controller(for:))
+    }
+
+    private func owns(_ surface: GhosttySurfaceController) -> Bool {
+        guard let view = surface.surfaceView else { return false }
+        return tab?.registry.id(for: view) != nil
+    }
+
+    private func presentPendingClipboardConfirmationForFocusedSurface() {
+        guard let surface = focusedSurface else { return }
+        clipboardPresenter.surfaceDidGainFocus(surface)
     }
 }

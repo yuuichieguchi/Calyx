@@ -94,7 +94,7 @@ fn main() {
             "failed to spawn `{zig}` to build the gvt shim in {}: {e}\n\
              hint: the `zig` resolved from PATH may not exist or may be \
              the wrong version; set GVT_ZIG to an absolute path, e.g.\n\
-             GVT_ZIG=/opt/homebrew/Cellar/zig/0.15.2/bin/zig cargo test",
+             GVT_ZIG=/opt/homebrew/Cellar/zig/0.17.1/bin/zig cargo test",
             shim_dir.display(),
         )
     });

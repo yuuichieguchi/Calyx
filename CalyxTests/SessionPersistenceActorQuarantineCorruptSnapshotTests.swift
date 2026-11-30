@@ -85,11 +85,11 @@ final class SessionPersistenceActorQuarantineCorruptSnapshotTests: XCTestCase {
             .appendingPathComponent("SessionPersistenceActorQuarantineCorruptSnapshotTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         tempDir = dir.resolvingSymlinksInPath()
-        setenv("CALYX_UITEST_SESSION_DIR", tempDir.path, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_UITEST_SESSION_DIR", tempDir.path)
     }
 
     override func tearDownWithError() throws {
-        unsetenv("CALYX_UITEST_SESSION_DIR")
+        LaunchEnvironment._removeOverrideForTesting("CALYX_UITEST_SESSION_DIR")
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
         }

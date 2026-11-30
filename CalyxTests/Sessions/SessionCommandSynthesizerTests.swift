@@ -241,7 +241,7 @@ final class SessionCommandSynthesizerTests: XCTestCase {
 
     // MARK: - Newline / CRLF command-injection regression (final review must-fix)
     //
-    // ShellEscape.escape's special-character set has no newline/CR, so a
+    // The old backslash escaper (since removed) had a special-character set with no newline/CR, so a
     // raw newline in cwd/sessionID can pass straight through into
     // the command handed to `/bin/sh -c`, where it acts as a statement
     // separator exactly like `;` does — a structural command-injection
@@ -255,13 +255,13 @@ final class SessionCommandSynthesizerTests: XCTestCase {
     //
     // The injected payload is a bare path to a small executable script
     // (letters/digits/`/`/`-`/`_`/`.` only), not `echo ...`/`>marker`:
-    // ShellEscape.escape's special set includes space AND `<`/`>`, and
+    // the old backslash escaper's special set (since removed) included space AND `<`/`>`, and
     // since escaping applies to the WHOLE cwd/sessionID string —
     // injected payload included — anything using those characters gets
     // ITS OWN escaping applied too (`echo PWNED` -> `echo\ PWNED`,
     // `>marker` -> `\>marker`), harmlessly neutralizing the payload
     // itself and silently "disproving" a real vulnerability. A bare
-    // script path avoids every character ShellEscape touches: if the
+    // script path avoids every character the old backslash escaper (since removed) touched: if the
     // separator is not safely contained, `/bin/sh` treats what follows
     // as a fresh statement and directly executes the script (a path
     // starting with `/` with a shebang line needs no separate
@@ -289,8 +289,8 @@ final class SessionCommandSynthesizerTests: XCTestCase {
 
     /// Writes a `#!/bin/sh` script that touches `markerPath` when run,
     /// and returns the script's own path — composed only of
-    /// letters/digits/`/`/`-`/`.`, none of which `ShellEscape.escape`
-    /// treats specially, so embedding this path as the injection
+    /// letters/digits/`/`/`-`/`.`, none of which the old backslash escaper
+    /// (since removed) treated specially, so embedding this path as the injection
     /// payload can't accidentally neutralize itself the way `echo
     /// PWNED`/`>marker` would.
     private func makeMarkerTouchingScript(markerPath: String) throws -> String {
@@ -373,7 +373,7 @@ final class SessionCommandSynthesizerTests: XCTestCase {
     // specific implementation.
     //
     // Unlike the newline/CRLF tests above, the injected payload here
-    // does NOT need to avoid ShellEscape.escape's special characters
+    // does NOT need to avoid the old backslash escaper's special characters
     // (this vulnerability is in shSafeToken's own single-quote
     // wrapping, not the old shared escaper) — once the quote is broken
     // out of, everything after it is ordinary unquoted shell syntax, so

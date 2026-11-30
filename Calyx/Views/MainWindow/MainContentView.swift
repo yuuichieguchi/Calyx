@@ -537,18 +537,24 @@ struct TerminalDropDelegate: DropDelegate {
                 defer { group.leave() }
                 guard let data = data as? Data,
                       let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                let escaped = ShellEscape.escape(url.path)
-                paths.withLock { $0.append((i, escaped)) }
+                paths.withLock { $0.append((i, url.path)) }
             }
         }
 
         group.notify(queue: .main) {
-            let joined = paths.withLock { $0 }.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: " ")
+            let orderedPaths = paths.withLock { $0 }.sorted { $0.0 < $1.0 }.map(\.1)
+            let joined = TerminalDropDelegate.insertionText(forPaths: orderedPaths)
             if !joined.isEmpty {
                 surfaceController.sendText(joined)
             }
         }
         return true
+    }
+}
+
+extension TerminalDropDelegate {
+    nonisolated static func insertionText(forPaths paths: [String]) -> String {
+        paths.map(ShellPathQuoting.quote).joined(separator: " ")
     }
 }
 

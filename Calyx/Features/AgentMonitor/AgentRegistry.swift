@@ -461,10 +461,10 @@ final class AgentRegistry {
     /// ghostty's fallback signal -- which carries no such evidence at all
     /// -- must not risk a false settle for it. That protection is itself
     /// conditional on Command Tracking being on: `AppDelegate
-    /// .applyCalyxShellIntegrationIfEnabled` gates the whole shell
-    /// integration install and env injection on `CommandTrackingSettings
-    /// .trackingEnabled`, so with tracking off no Calyx integration is
-    /// ever present in the pane, nothing is ever recorded into this set
+    /// .prepareCalyxShellIntegration` keeps the tracking marker in step
+    /// with `CommandTrackingSettings.trackingEnabled`, and the installed
+    /// scripts register no hooks without it, so with tracking off no Calyx
+    /// hook is ever active in the pane, nothing is ever recorded into this set
     /// for it, and ghostty's fallback signal governs unopposed there --
     /// a fish Ctrl-Z can retire the row early. That residual risk is
     /// accepted rather than narrowed away (narrowing the fallback would
@@ -547,7 +547,7 @@ final class AgentRegistry {
     /// `suspended: true`. The latter exists because fish's own `$status`
     /// inside `fish_postexec` does not change on a suspend (it keeps the
     /// PREVIOUS command's real exit code instead), so
-    /// `ShellIntegrationInstaller.fishIntegrationBody`'s `_calyx_postexec`
+    /// `ShellIntegrationInstaller.fishIntegrationBody(markerPath:)`'s `_calyx_postexec`
     /// cannot signal a suspend through `exitCode` at all -- it detects a
     /// lingering stopped job via `jobs` and reports that through this
     /// separate flag instead, leaving `exitCode` free to carry fish's

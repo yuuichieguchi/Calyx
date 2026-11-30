@@ -27,10 +27,9 @@ enum SessionCommandSynthesizer {
     /// appear in a cwd derived from OSC 7 if the directory name itself
     /// contains one.
     ///
-    /// This never falls back to the shared `ShellEscape.escape` (used
-    /// elsewhere in the app for a different purpose — interactive
-    /// drag-and-drop keystroke quoting — and deliberately left
-    /// untouched).
+    /// This never falls back to the shared `ShellPathQuoting.quote` (used
+    /// elsewhere in the app for a different purpose — paste and
+    /// drag-and-drop file path quoting).
     ///
     /// Internal, not `private`:
     /// `SessionDaemonClient.killRemote(host:sessionID:)` reuses this
@@ -173,7 +172,7 @@ enum SessionCommandSynthesizer {
         return attachCommand(binaryPath: binaryPath, sessionID: sessionID, cwd: cwd, rootResolver: rootResolver)
     }
 
-    /// Builds `<sshPath> -t -- <host> <remoteCommand>`, where
+    /// Builds `/usr/bin/env <launchEnvironment> <sshPath> -t -- <host> <remoteCommand>`, where
     /// `remoteCommand` is the single shell-safe word `$HOME/.calyx/bin/
     /// calyx-session attach <sessionID> --create --cwd <cwd>`, with
     /// `sshPath` resolved via `sshResolver`.
@@ -183,10 +182,10 @@ enum SessionCommandSynthesizer {
     /// "exec <command>"` (see this file's own header and
     /// `SessionCommandSynthesizerRuntimeStateDirFlagsTests`'s full
     /// ghostty-exec-wrapping saga). THAT local shell (LAYER 1) execs the
-    /// resolved `sshPath` -- this function's first word -- directly, with
-    /// the rest as its own argv; there is no cwd-relative or PATH-search
-    /// ambiguity as long as that first word stays program-first, exactly
-    /// like `attachCommand`'s own `binaryPath` contract. `ssh` then
+    /// absolute `/usr/bin/env` -- this function's first word -- which in
+    /// turn execs the resolved absolute `sshPath` directly, with the rest
+    /// as its own argv; there is no cwd-relative or PATH-search ambiguity
+    /// as long as both stay program-first absolute paths. `ssh` then
     /// transmits its own trailing "command" argv word to the remote
     /// sshd, which invokes some POSIX shell remotely as that shell's own
     /// `-c` argument (LAYER 2). `sessionID`/`cwd` are each wrapped
@@ -227,11 +226,9 @@ enum SessionCommandSynthesizer {
         cwd: String,
         initialGridSize: SessionInitialGridSize? = nil,
         argv: [String]? = nil,
-        sshResolver: SSHBinaryResolverProtocol = SSHBinaryResolver()
+        sshResolver: SSHBinaryResolverProtocol = SSHBinaryResolver(),
+        originalLaunchValues: CalyxShellIntegrationEnvironment.OriginalLaunchValues = CalyxShellIntegrationEnvironment.originalLaunchValues
     ) -> String {
-        // Same `--argv <tok>` flags as `attachCommand`, quoted for the
-        // remote shell here and quoted once more for the local shell with
-        // the whole remote command below.
         let argvArguments = (argv ?? []).map { " --argv \(shSafeToken($0))" }.joined()
         let initialGridArguments: String
         if let initialGridSize {
@@ -241,6 +238,20 @@ enum SessionCommandSynthesizer {
             initialGridArguments = ""
         }
         let remoteCommand = "$HOME/.calyx/bin/calyx-session attach \(shSafeToken(sessionID)) --create\(initialGridArguments) --cwd \(shSafeToken(cwd))\(argvArguments)"
-        return "\(shSafeToken(sshResolver.resolve())) -t -- \(shSafeToken(host)) \(shSafeToken(remoteCommand))"
+        let sshCommand = "\(shSafeToken(sshResolver.resolve())) -t -- \(shSafeToken(host)) \(shSafeToken(remoteCommand))"
+        return "\(launchEnvironmentPrefix(originalLaunchValues)) \(sshCommand)"
+    }
+
+    private static func launchEnvironmentPrefix(_ originals: CalyxShellIntegrationEnvironment.OriginalLaunchValues) -> String {
+        let restored = [
+            (CalyxShellIntegrationEnvironment.zdotdirVariableName, originals.zdotdir),
+            (CalyxShellIntegrationEnvironment.xdgDataDirsVariableName, originals.xdgDataDirs),
+        ]
+        let unsets = [CalyxShellIntegrationEnvironment.originalZdotdirVariableName]
+            + restored.filter { $0.1 == nil }.map(\.0)
+        let assignments = restored.compactMap { name, value in
+            value.map { "\(name)=\(ShellPathQuoting.quote($0))" }
+        }
+        return (["/usr/bin/env"] + unsets.map { "-u \($0)" } + assignments).joined(separator: " ")
     }
 }

@@ -237,9 +237,9 @@ final class SessionCommandSynthesizerRemoteAttachTests: XCTestCase {
                        "A leading exec word PATH-searches as a literal nonexistent program under " +
                        "ghostty's own exec wrapping -- field-verified broken (\"exec: exec: not found\"), " +
                        "see SessionCommandSynthesizerRuntimeStateDirFlagsTests's header narrative")
-        XCTAssertFalse(command.hasPrefix("/usr/bin/env"),
-                       "A leading /usr/bin/env word is the retired HOME-stamp mechanism; the remote " +
-                       "command must be program-first, exactly like attachCommand/reattachCommand")
+        XCTAssertTrue(command.hasPrefix("/usr/bin/env -u CALYX_ZSH_ZDOTDIR "),
+                      "The remote command runs ssh through the absolute /usr/bin/env so ssh sees the user's " +
+                      "original launch ZDOTDIR/XDG_DATA_DIRS, never Calyx's shell-integration relay values")
     }
 
     func test_remoteAttachCommand_execution_sshPathIsExecedDirectlyAsFirstWord_noWrapperWordAheadOfIt() throws {

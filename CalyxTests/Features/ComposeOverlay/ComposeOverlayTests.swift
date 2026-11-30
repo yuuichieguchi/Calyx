@@ -1,20 +1,3 @@
-//
-//  ComposeOverlayTests.swift
-//  CalyxTests
-//
-//  Tests for ComposeOverlayView, trusted paste, and WindowSession compose state.
-//
-//  Coverage:
-//  - ComposeOverlayView: Enter sends text via onSend
-//  - ComposeOverlayView: Shift+Enter inserts newline without sending
-//  - ComposeOverlayView: Escape forwards via onEscapePressed, does NOT dismiss
-//  - ComposeOverlayView: Empty text is not sent
-//  - GhosttyAppController: trustedPasteContent defaults nil
-//  - GhosttyAppController: trustedPasteContent round-trip
-//  - WindowSession: showComposeOverlay defaults false
-//  - WindowSession: showComposeOverlay toggleable
-//
-
 import XCTest
 @testable import Calyx
 
@@ -134,41 +117,6 @@ final class ComposeOverlayViewTests: XCTestCase {
         // Assert
         XCTAssertFalse(sendCalled,
                        "onSend should NOT be called when the text is empty")
-    }
-}
-
-// MARK: - Trusted Paste Tests
-
-@MainActor
-final class TrustedPasteTests: XCTestCase {
-
-    // ==================== 5. trustedPasteContent Defaults to nil ====================
-
-    func test_trustedPasteContent_should_be_nil_by_default() {
-        // Arrange & Act
-        let controller = GhosttyAppController.shared
-
-        // Assert
-        XCTAssertNil(controller.trustedPasteContent,
-                     "trustedPasteContent should be nil when no paste is pending")
-    }
-
-    // ==================== 6. trustedPasteContent Round-Trip ====================
-
-    func test_trustedPasteContent_should_be_settable_and_readable() {
-        // Arrange
-        let controller = GhosttyAppController.shared
-        let testContent = "echo 'dangerous command'"
-
-        // Act
-        controller.trustedPasteContent = testContent
-
-        // Assert
-        XCTAssertEqual(controller.trustedPasteContent, testContent,
-                       "trustedPasteContent should return the value that was set")
-
-        // Cleanup -- restore nil so other tests are not affected
-        controller.trustedPasteContent = nil
     }
 }
 

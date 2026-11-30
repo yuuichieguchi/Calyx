@@ -34,7 +34,7 @@ struct SessionBinaryResolver: SessionBinaryResolverProtocol {
     private let bundle: Bundle
     private let environment: [String: String]
 
-    init(bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(bundle: Bundle = .main, environment: [String: String] = LaunchEnvironment.values) {
         self.bundle = bundle
         self.environment = environment
     }

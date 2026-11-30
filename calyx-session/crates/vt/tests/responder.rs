@@ -112,3 +112,119 @@ fn feed_with_dsr6_and_no_responder_registered_does_not_panic() {
         "feed should tolerate a query sequence with no responder registered, got {result:?}"
     );
 }
+
+// ==================== ghostty 1.4 queries ====================
+//
+// Queries ghostty 1.4 added (DECXCPR, CSI 19 t, CSI ? 998 n, DEC mode
+// 2033). A detached session has no client, so the answers match what
+// ghostty's own handler gives when no surface is visible.
+
+fn terminal_with_recorder() -> (Terminal, Rc<RefCell<Vec<u8>>>) {
+    let mut t = Terminal::new(80, 24, SCROLLBACK_BYTES).expect("create terminal");
+    let received: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&received);
+    t.set_responder(move |bytes: &[u8]| sink.borrow_mut().extend_from_slice(bytes));
+    (t, received)
+}
+
+#[test]
+fn responder_answers_decxcpr_without_origin_mode() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[5;10H").expect("feed CUP");
+    t.feed(b"\x1b[?6n").expect("feed DECXCPR");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?5;10;1R");
+}
+
+#[test]
+fn responder_answers_decxcpr_relative_to_region_in_origin_mode() {
+    let (mut t, received) = terminal_with_recorder();
+    // Region rows 5..20, origin mode on, then CUP 3;4 is relative to the
+    // region: absolute row 7, but the report must say row 3.
+    t.feed(b"\x1b[5;20r\x1b[?6h\x1b[3;4H")
+        .expect("feed DECSTBM, DECOM, CUP");
+    let (row, col) = t.cursor_pos().expect("cursor pos");
+    assert_eq!((row, col), (6, 3), "sanity: absolute cursor position");
+    t.feed(b"\x1b[?6n").expect("feed DECXCPR");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?3;4;1R");
+    // The plain CPR shares the calculation and must agree.
+    received.borrow_mut().clear();
+    t.feed(b"\x1b[6n").expect("feed CPR");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[3;4R");
+}
+
+#[test]
+fn responder_answers_csi_19_t_with_text_area_size() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[19t").expect("feed CSI 19 t");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[9;24;80t");
+}
+
+#[test]
+fn responder_answers_visibility_query_as_not_visible() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[?998n").expect("feed CSI ? 998 n");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?999;2n");
+}
+
+#[test]
+fn responder_reports_visibility_when_mode_2033_is_enabled() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[?2033h").expect("feed DECSET 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?999;2n");
+    // The mode itself is still recorded (DECRQM: set = 1).
+    received.borrow_mut().clear();
+    t.feed(b"\x1b[?2033$p").expect("feed DECRQM 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?2033;1$y");
+    // Disabling reports nothing.
+    received.borrow_mut().clear();
+    t.feed(b"\x1b[?2033l").expect("feed DECRST 2033");
+    assert!(received.borrow().is_empty(), "DECRST 2033 must not answer");
+}
+
+#[test]
+fn responder_reports_visibility_when_xtrestore_brings_mode_2033_back_on() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[?2033h").expect("DECSET 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?999;2n");
+    received.borrow_mut().clear();
+    // XTSAVE records the enabled value; saving never answers.
+    t.feed(b"\x1b[?2033s").expect("XTSAVE 2033");
+    assert!(received.borrow().is_empty(), "XTSAVE must not answer");
+    t.feed(b"\x1b[?2033l").expect("DECRST 2033");
+    assert!(received.borrow().is_empty(), "DECRST must not answer");
+    // XTRESTORE re-enables the mode and, as ghostty does, reports.
+    t.feed(b"\x1b[?2033r").expect("XTRESTORE 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?999;2n");
+    received.borrow_mut().clear();
+    t.feed(b"\x1b[?2033$p").expect("DECRQM 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?2033;1$y");
+}
+
+#[test]
+fn responder_stays_silent_when_xtrestore_brings_mode_2033_back_off() {
+    let (mut t, received) = terminal_with_recorder();
+    t.feed(b"\x1b[?2033s").expect("XTSAVE 2033 while disabled");
+    t.feed(b"\x1b[?2033h").expect("DECSET 2033");
+    received.borrow_mut().clear();
+    t.feed(b"\x1b[?2033r").expect("XTRESTORE 2033");
+    assert!(
+        received.borrow().is_empty(),
+        "restoring a disabled value must not answer, got {:?}",
+        received.borrow()
+    );
+    t.feed(b"\x1b[?2033$p").expect("DECRQM 2033");
+    assert_eq!(received.borrow().as_slice(), b"\x1b[?2033;2$y");
+}
+
+#[test]
+fn cleared_responder_answers_none_of_the_1_4_queries() {
+    let (mut t, received) = terminal_with_recorder();
+    t.clear_responder();
+    t.feed(b"\x1b[?6n\x1b[19t\x1b[?998n\x1b[?2033h")
+        .expect("feed queries without a responder");
+    assert!(
+        received.borrow().is_empty(),
+        "no responder registered, but got {:?}",
+        received.borrow()
+    );
+}

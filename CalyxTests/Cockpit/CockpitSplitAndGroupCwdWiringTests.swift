@@ -377,14 +377,9 @@ final class CockpitSplitAndGroupCwdWiringTests: XCTestCase {
         // precisely to catch that if it ever happens. The path need not
         // exist: _createManagedSurfaceHookForTesting below intercepts
         // before any command is ever actually executed.
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let newSurfaceID = UUID()
@@ -518,14 +513,9 @@ final class CockpitSplitAndGroupCwdWiringTests: XCTestCase {
         // the removed resolver: DI parameter. The path need not exist:
         // _createManagedSurfaceHookForTesting below intercepts before
         // any command is ever actually executed.
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let newSurfaceID = UUID()

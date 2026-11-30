@@ -68,19 +68,12 @@ final class AppDelegateAttachWindowPlaceholderTitleTests: XCTestCase {
     // MARK: - Overridden-HOME fixture (env-juggling convention from
     // AppDelegateApplyGhosttyResourcesDirEnvironmentTests)
 
-    private var originalHOME: String?
-
     override func setUp() {
         super.setUp()
-        originalHOME = ProcessInfo.processInfo.environment["HOME"]
     }
 
     override func tearDown() {
-        if let originalHOME {
-            setenv("HOME", originalHOME, 1)
-        } else {
-            unsetenv("HOME")
-        }
+        LaunchEnvironment._removeOverrideForTesting("HOME")
         super.tearDown()
     }
 
@@ -131,7 +124,7 @@ final class AppDelegateAttachWindowPlaceholderTitleTests: XCTestCase {
 
     func test_attachWindow_placeholderTab_nestedCwd_underOverriddenHOME_titleIsAbbreviatedPath() {
         let overriddenHome = makeOverriddenHomePath()
-        setenv("HOME", overriddenHome, 1)
+        LaunchEnvironment._setOverrideForTesting("HOME", overriddenHome)
 
         let appDelegate = AppDelegate()
         var observedTab: Tab?
@@ -151,7 +144,7 @@ final class AppDelegateAttachWindowPlaceholderTitleTests: XCTestCase {
 
     func test_attachWindow_placeholderTab_cwdIsExactlyOverriddenHOME_titleIsBareTilde() {
         let overriddenHome = makeOverriddenHomePath()
-        setenv("HOME", overriddenHome, 1)
+        LaunchEnvironment._setOverrideForTesting("HOME", overriddenHome)
 
         let appDelegate = AppDelegate()
         var observedTab: Tab?
@@ -248,7 +241,7 @@ final class AppDelegateAttachWindowPlaceholderTitleTests: XCTestCase {
 
     func test_attachSessionAsNewTab_placeholderTab_nestedCwd_underOverriddenHOME_titleIsAbbreviatedPath() {
         let overriddenHome = makeOverriddenHomePath()
-        setenv("HOME", overriddenHome, 1)
+        LaunchEnvironment._setOverrideForTesting("HOME", overriddenHome)
 
         let appDelegate = AppDelegate()
         insertUnrelatedWindowController(into: appDelegate)
@@ -268,7 +261,7 @@ final class AppDelegateAttachWindowPlaceholderTitleTests: XCTestCase {
 
     func test_attachSessionAsNewTab_placeholderTab_cwdIsExactlyOverriddenHOME_titleIsBareTilde() {
         let overriddenHome = makeOverriddenHomePath()
-        setenv("HOME", overriddenHome, 1)
+        LaunchEnvironment._setOverrideForTesting("HOME", overriddenHome)
 
         let appDelegate = AppDelegate()
         insertUnrelatedWindowController(into: appDelegate)

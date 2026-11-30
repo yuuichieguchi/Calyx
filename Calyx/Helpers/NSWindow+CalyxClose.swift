@@ -76,7 +76,7 @@ extension NSWindow {
     /// override it (About, Settings, Session Browser — every plain
     /// `NSWindow`/`NSPanel` in this app). A sheet must only ever
     /// close via its own presenting controller's explicit button/
-    /// `endSheet` call: `ClipboardConfirmationController`'s sheet holds
+    /// `endSheet` call: `ClipboardConfirmationSheet`'s sheet holds
     /// an in-flight libghostty clipboard request that only its own code
     /// resolves, and skipping straight to `performClose`/`close` here
     /// would leave that surface waiting forever. Checked BEFORE

@@ -22,6 +22,17 @@ enum GhosttyFFI {
         ghostty_init(0, nil) == GHOSTTY_SUCCESS
     }
 
+    static func initializeForCLI(
+        argc: Int32,
+        argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+    ) -> Bool {
+        ghostty_init(UInt(argc), argv) == GHOSTTY_SUCCESS
+    }
+
+    static func runCLIActionIfPresent() {
+        ghostty_cli_try_action()
+    }
+
     /// Returns build and version information about the ghostty library.
     static func info() -> ghostty_info_s {
         ghostty_info()
@@ -148,11 +159,6 @@ enum GhosttyFFI {
     @discardableResult
     static func appKey(_ app: ghostty_app_t, event: ghostty_input_key_s) -> Bool {
         ghostty_app_key(app, event)
-    }
-
-    /// Check if a key event would match an app-level binding.
-    static func appKeyIsBinding(_ app: ghostty_app_t, event: ghostty_input_key_s) -> Bool {
-        ghostty_app_key_is_binding(app, event)
     }
 
     /// Notify ghostty that the keyboard layout has changed.
@@ -346,9 +352,49 @@ enum GhosttyFFI {
         ghostty_surface_free_text(surface, &text)
     }
 
-    /// Complete an asynchronous clipboard request.
-    static func surfaceCompleteClipboardRequest(_ surface: ghostty_surface_t, data: UnsafePointer<CChar>, state: UnsafeMutableRawPointer?, confirmed: Bool) {
-        ghostty_surface_complete_clipboard_request(surface, data, state, confirmed)
+    static func surfaceCompleteClipboardRequest(
+        _ surface: ghostty_surface_t,
+        _ completion: ClipboardCompletion,
+        _ state: UnsafeMutableRawPointer?
+    ) {
+        let mimeBlobs = completion.contents.map { Data($0.mime.utf8) + [0] }
+        let payloadBlobs = completion.contents.map(\.data)
+        let availableBlobs = completion.available.map { Data($0.utf8) + [0] }
+        let arenaSize = (mimeBlobs + availableBlobs).reduce(0) { $0 + $1.count }
+            + payloadBlobs.reduce(0) { $0 + max($1.count, 1) }
+
+        let arena = UnsafeMutableRawBufferPointer.allocate(byteCount: max(arenaSize, 1), alignment: 1)
+        defer { arena.deallocate() }
+        var cursor = 0
+
+        func place(_ blob: Data, reserving minimum: Int = 0) -> UnsafePointer<CChar> {
+            let start = arena.baseAddress! + cursor
+            blob.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: arena[cursor..<(cursor + blob.count)]))
+            cursor += max(blob.count, minimum)
+            return UnsafePointer(start.assumingMemoryBound(to: CChar.self))
+        }
+
+        let entries = zip(mimeBlobs, payloadBlobs).map { mime, payload in
+            ghostty_clipboard_content_s(mime: place(mime), data: place(payload, reserving: 1), len: payload.count)
+        }
+        let availableNames: [UnsafePointer<CChar>?] = availableBlobs.map { place($0) }
+
+        entries.withUnsafeBufferPointer { entryList in
+            availableNames.withUnsafeBufferPointer { nameList in
+                var request = ghostty_clipboard_complete_s(
+                    contents: entryList.baseAddress,
+                    contents_len: entryList.count,
+                    available: nameList.baseAddress,
+                    available_len: nameList.count,
+                    confirmed: completion.confirmed,
+                    remember: completion.remember)
+                ghostty_surface_complete_clipboard_request(surface, &request, state)
+            }
+        }
+    }
+
+    static func surfaceDenyClipboardRequest(_ surface: ghostty_surface_t, _ state: UnsafeMutableRawPointer?) {
+        ghostty_surface_deny_clipboard_request(surface, state)
     }
 
     /// Request the surface to close.

@@ -272,7 +272,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// each diff tab was computed with; a settings change recomputes the
     /// tabs whose value differs.
     private var diffComputedIgnoreTrimWhitespace: [UUID: Bool] = [:]
-    private var clipboardConfirmationController: ClipboardConfirmationController?
+    private let clipboardSheet = ClipboardConfirmationSheet()
+    private lazy var clipboardPresenter = ClipboardConfirmationPresenter(host: self)
     /// The New Worktree Task sheet while it is presented. Internal, not
     /// `private`, for the `WorktreeTaskHost` extension in
     /// CalyxWindowController+WorktreeTaskHost.swift.
@@ -1109,6 +1110,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         container.onActiveLeafChange = { [weak self] leafID in
             self?.activeTab?.splitTree.focusedLeafID = leafID
             self?.requestSave()
+            self?.presentPendingClipboardConfirmationForFocusedSurface()
         }
         container.onPaneHeaderAction = { [weak self] leafID, action in
             self?.handlePaneHeaderAction(action, leafID: leafID)
@@ -1521,6 +1523,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                 (NSApp.delegate as? AppDelegate)?.herdrTabCoordinator?.handleCalyxSurfaceClosed(surfaceID: surfaceID)
             }
             killSessionIfPersistent(tab: tab, surfaceID: surfaceID, isTerminating: isTerminating)
+            clipboardSurfaceWillLeave(tab: tab, surfaceID: surfaceID)
             tab.registry.destroySurface(surfaceID)
         }
     }
@@ -1886,6 +1889,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             container.onActiveLeafChange = { [weak self] leafID in
                 self?.activeTab?.splitTree.focusedLeafID = leafID
                 self?.requestSave()
+                self?.presentPendingClipboardConfirmationForFocusedSurface()
             }
             container.onPaneHeaderAction = { [weak self] leafID, action in
                 self?.handlePaneHeaderAction(action, leafID: leafID)
@@ -1954,6 +1958,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         if isGitChangesSidebarVisible {
             refreshGitSidebar(trigger: .tabActivated)
         }
+        presentPendingClipboardConfirmationForFocusedSurface()
     }
 
     private func deactivateCurrentTab() {
@@ -3053,8 +3058,6 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                            name: .ghosttyDesktopNotification, object: nil)
         center.addObserver(self, selector: #selector(handleGotoTabNotification(_:)),
                            name: .ghosttyGotoTab, object: nil)
-        center.addObserver(self, selector: #selector(handleConfirmClipboardNotification(_:)),
-                           name: .ghosttyConfirmClipboard, object: nil)
         center.addObserver(self, selector: #selector(handleFocusSurfaceNotification(_:)),
                            name: .calyxFocusSurface, object: nil)
         center.addObserver(self, selector: #selector(handleShowChildExitedNotification(_:)),
@@ -3384,6 +3387,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             (NSApp.delegate as? AppDelegate)?.herdrTabCoordinator?.handleCalyxSurfaceClosed(surfaceID: surfaceID)
         }
         let (newTree, focusTarget) = tab.splitTree.remove(surfaceID)
+        clipboardSurfaceWillLeave(tab: tab, surfaceID: surfaceID)
         tab.registry.destroySurface(surfaceID)
         tab.splitTree = newTree
         tab.pruneMissionMapCardOffsets()
@@ -4678,6 +4682,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         (NSApp.delegate as? AppDelegate)?.mcpHostComposition?.store.remapSurface(old: oldSurfaceID, new: newSurfaceID)
 
         reconnectingSurfaceIDs.insert(oldSurfaceID)
+        clipboardSurfaceWillLeave(tab: tab, surfaceID: oldSurfaceID)
         tab.registry.destroySurface(oldSurfaceID)
         reconnectingSurfaceIDs.remove(oldSurfaceID)
 
@@ -5075,54 +5080,6 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             if rawValue >= 0 {
                 selectTabByIndex(Int(rawValue))
             }
-        }
-    }
-
-    /// Ownership is resolved with `findTab(for:)`, not
-    /// `belongsToThisWindow(_:)`: `SplitContainerView` detaches the
-    /// SurfaceViews of non-active tabs from the window hierarchy, so a
-    /// background tab's surface has `window == nil` and a
-    /// `view.window === self.window` check would silently drop its clipboard
-    /// confirmation request, leaving the paste pending forever.
-    /// Same rule as the "Destination resolution" comment above.
-    ///
-    /// Because the requesting surface may belong to a background tab, the
-    /// owning tab is switched to (and the surface made first responder, as
-    /// `handleFocusSurfaceNotification` does) before the sheet is presented,
-    /// so the sheet appears over the pane that made the request rather than
-    /// over an unrelated tab's content.
-    @objc private func handleConfirmClipboardNotification(_ notification: Notification) {
-        guard let surfaceView = notification.object as? SurfaceView else { return }
-        guard let (owningTab, _) = findTab(for: surfaceView) else { return }
-        guard let userInfo = notification.userInfo else { return }
-        guard let contents = userInfo["contents"] as? String else { return }
-        guard let surface = userInfo["surface"] as? ghostty_surface_t else { return }
-        guard let requestRaw = userInfo["request"] as? ghostty_clipboard_request_e else { return }
-        guard let request = ClipboardRequest.from(requestRaw) else { return }
-        let state = userInfo["state"] as? UnsafeMutableRawPointer
-
-        let controller = ClipboardConfirmationController(
-            surface: surface,
-            contents: contents,
-            request: request,
-            state: state
-        )
-        self.clipboardConfirmationController = controller
-
-        guard let parentWindow = window, let sheet = controller.window else {
-            // Cannot present confirmation UI; cancel the paste to avoid hanging.
-            // Pass empty string with confirmed=true to avoid re-triggering unsafe paste detection.
-            "".withCString { ptr in
-                GhosttyFFI.surfaceCompleteClipboardRequest(surface, data: ptr, state: state, confirmed: true)
-            }
-            return
-        }
-        if owningTab.id != activeTab?.id {
-            switchToTab(id: owningTab.id)
-            parentWindow.makeFirstResponder(surfaceView)
-        }
-        parentWindow.beginSheet(sheet) { [weak self] _ in
-            self?.clipboardConfirmationController = nil
         }
     }
 
@@ -5655,6 +5612,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         // (`CurrentWindowTracker`) -- only becoming key can ever change
         // that (never resigning).
         (NSApp.delegate as? AppDelegate)?.windowControllerDidBecomeKey(self)
+        presentPendingClipboardConfirmationForFocusedSurface()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -5715,6 +5673,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         // `isClosingForShutdown` inside), so this outer gate and the
         // inner kill decision always read the exact same value.
         let appIsTerminating = isAppActuallyTerminating
+        clipboardPresenter.windowWillClose(surfaces: windowSession.groups.flatMap { group in
+            group.tabs.flatMap { tab in tab.registry.allIDs.compactMap(tab.registry.controller(for:)) }
+        })
         for group in windowSession.groups {
             for tab in group.tabs {
                 tearDownSurfaces(in: tab, isTerminating: appIsTerminating)
@@ -6854,4 +6815,58 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         alert.runModal()
     }
 
+}
+
+extension CalyxWindowController: ClipboardConfirmationHost {
+    func clipboardConfirmationPresenter(for surface: GhosttySurfaceController) -> ClipboardConfirmationPresenter? {
+        guard let view = surface.surfaceView, findOwner(of: view) != nil else { return nil }
+        return clipboardPresenter
+    }
+
+    func tabID(of surface: GhosttySurfaceController) -> UUID? {
+        surface.surfaceView.flatMap(findOwner(of:))?.tab.id
+    }
+
+    func isFocused(_ surface: GhosttySurfaceController) -> Bool {
+        guard window?.isKeyWindow == true,
+              let tabID = tabID(of: surface),
+              tabID == activeTab?.id else { return false }
+        return surface.surfaceView?.focused == true
+    }
+
+    var focusedSurface: GhosttySurfaceController? {
+        focusedController
+    }
+
+    func isBellRinging(_ surface: GhosttySurfaceController) -> Bool {
+        surface.surfaceView?.bellRinging ?? false
+    }
+
+    func ringBell(_ surface: GhosttySurfaceController) {
+        NotificationCenter.default.post(name: .ghosttyRingBell, object: surface.surfaceView)
+    }
+
+    func presentSheet(_ token: ClipboardConfirmationToken) {
+        clipboardSheet.present(token, in: window) { [weak self] action in
+            self?.clipboardPresenter.resolveSheet(action)
+        }
+    }
+
+    func replaceSheet(with token: ClipboardConfirmationToken) {
+        clipboardSheet.replace(with: token)
+    }
+
+    func dismissSheet() {
+        clipboardSheet.dismiss(from: window)
+    }
+
+    private func presentPendingClipboardConfirmationForFocusedSurface() {
+        guard let surface = focusedController else { return }
+        clipboardPresenter.surfaceDidGainFocus(surface)
+    }
+
+    private func clipboardSurfaceWillLeave(tab: Tab, surfaceID: UUID) {
+        guard let surface = tab.registry.controller(for: surfaceID) else { return }
+        clipboardPresenter.surfaceWillLeave(surface)
+    }
 }

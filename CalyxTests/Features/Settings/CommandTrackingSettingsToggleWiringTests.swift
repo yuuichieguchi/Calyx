@@ -1,77 +1,9 @@
-//
-//  CommandTrackingSettingsToggleWiringTests.swift
-//  CalyxTests
-//
-//  Covers the command-log Settings section. Same two-half split
-//  as SettingsWindowControllerSessionsToggleWiringTests (see that file's
-//  own header for the full rationale of each half's reachability), plus
-//  a third part (C) this file adds on top of that shape:
-//
-//  PANE UPDATE (user-directed Settings restructure): commandTracking
-//  moved off the Sessions pane onto the new Agents pane along with
-//  agentResume/agentResumeAutoExecute/cockpitAutoApprove -- everywhere
-//  below originally said "Sessions pane"/`.pane == .sessions` and
-//  now reads "Agents pane"/`.pane == .agents`
-//  to match where the row actually lives today.
-//
-//  (A) TARGET/ACTION WIRING -- against the REAL SettingsWindowController
-//  .shared singleton's Agents pane view tree, located by its OWN
-//  accessibility identifier (not positional index), so this file is
-//  independent of where that row sits relative
-//  to the other agent-related toggles.
-//
-//  (B) INITIAL-STATE SEEDING -- against
-//  SettingsWindowController.sessionToggleInitialState(for:), the same
-//  singleton-independent pure seam SettingsWindowControllerSessionsToggleWiringTests
-//  established, extended with a new .commandTracking case that reads
-//  CommandTrackingSettings.trackingEnabled instead of SessionSettings
-//  (command tracking's backing store is CommandTrackingSettings, not
-//  SessionSettings).
-//
-//  (C) SIDE EFFECTS -- (A) only pins
-//  that .target/.action are wired, never that invoking the handler does
-//  the right thing. This part drives the real switch through its real
-//  action via SettingsWindowController._shellIntegrationRootForTesting
-//  (see that section's own header below).
-//
-//  Under test: SettingsRow.commandTracking,
-//  AccessibilityID.Settings.commandTrackingSwitch, and the
-//  #selector(commandTrackingDidChange:) target.
-//
-//  Proposed API:
-//
-//    SettingsRow.swift: add `case commandTracking` to the enum, routed
-//    to `.pane == .sessions` at the time (later moved to `.agents`
-//    -- see this file's header).
-//
-//    AccessibilityID.swift, enum Settings: add
-//    `static let commandTrackingSwitch = "calyx.settings.sessions.commandTrackingSwitch"`
-//
-//    SettingsWindowController.swift:
-//    - sectionHeading(for: .commandTracking) returns
-//      SectionHeading(title: "Command Tracking", subtitle: "Changes apply to new terminals only.")
-//      -- this file uses English UI text throughout (verified: zero
-//      Japanese strings anywhere in SettingsWindowController.swift).
-//    - contentView(for: .commandTracking) returns a new
-//      commandTrackingRow(), built the same self-contained way as
-//      persistentSessionsRow()/agentResumeRow(): local NSSwitch, identifier
-//      AccessibilityID.Settings.commandTrackingSwitch, state seeded from
-//      Self.sessionToggleInitialState(for: .commandTracking), target self,
-//      action #selector(commandTrackingDidChange:).
-//    - sessionToggleInitialState(for:) gets a new
-//      `case .commandTracking: return CommandTrackingSettings.trackingEnabled` arm.
-//    - a new `@objc private func commandTrackingDidChange(_ sender: NSSwitch)`
-//      sets `CommandTrackingSettings.trackingEnabled = (sender.state == .on)`.
-//
-
 import XCTest
 import AppKit
 @testable import Calyx
 
 @MainActor
 final class CommandTrackingSettingsToggleWiringTests: XCTestCase {
-
-    // MARK: - (A) target/action wiring, via the real singleton's built view tree
 
     private func agentsPaneView() throws -> NSView {
         let tabViewController = try XCTUnwrap(
@@ -86,13 +18,6 @@ final class CommandTrackingSettingsToggleWiringTests: XCTestCase {
         return try XCTUnwrap(tabItem.viewController?.view, "The Agents tab item must host a real view controller")
     }
 
-    /// Depth-first walk collecting every NSSwitch in `view`'s subview
-    /// tree whose accessibility identifier matches `identifier` --
-    /// located by identifier rather than position, unlike
-    /// SettingsWindowControllerSessionsToggleWiringTests' positional
-    /// collectSwitches(in:), since this file must not assume where that
-    /// row sits relative to the four existing
-    /// session toggles.
     private func findSwitch(identifier: String, in view: NSView) -> NSSwitch? {
         for subview in view.subviews {
             if let toggleSwitch = subview as? NSSwitch, toggleSwitch.accessibilityIdentifier() == identifier {
@@ -121,19 +46,6 @@ final class CommandTrackingSettingsToggleWiringTests: XCTestCase {
         )
     }
 
-    // MARK: - (C) commandTrackingDidChange(_:) side effects, via the real
-    // singleton's own switch and the _shellIntegrationRootForTesting seam
-    //
-    // (A) above only pins that .target/.action are wired
-    // -- it never actually invokes the handler, so a handler that
-    // resolved the wrong root, or silently did nothing, would still pass
-    // it. This drives the REAL switch found by (A)'s own lookup through
-    // its real .action, routed at a temp root via
-    // SettingsWindowController._shellIntegrationRootForTesting (the same
-    // DEBUG-only seam AppDelegateApplyCalyxShellIntegrationTests uses for
-    // AppDelegate's own copy), and asserts the actual install+env-apply /
-    // env-remove side effects landed.
-
     private func makeTempDir() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("CommandTrackingSettingsToggleWiringTests-\(UUID().uuidString)")
@@ -146,65 +58,134 @@ final class CommandTrackingSettingsToggleWiringTests: XCTestCase {
         getenv(name).map { String(cString: $0) }
     }
 
-    func test_commandTrackingDidChange_onInstallsAndAppliesEnv_offRemovesEnv() throws {
-        let root = try makeTempDir()
-        SettingsWindowController.shared._shellIntegrationRootForTesting = root
-        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+    private let trackedNames = ["ZDOTDIR", "CALYX_ZSH_ZDOTDIR", "XDG_DATA_DIRS"]
 
+    private func trackedEnvSnapshot() -> [String: String] {
+        var snapshot: [String: String] = [:]
+        for name in trackedNames {
+            if let value = currentEnvValue(name) { snapshot[name] = value }
+        }
+        return snapshot
+    }
+
+    private func flipCommandTrackingSwitch(to state: NSControl.StateValue) throws {
         let toggleSwitch = try XCTUnwrap(
             findSwitch(identifier: AccessibilityID.Settings.commandTrackingSwitch, in: try agentsPaneView())
         )
-
-        toggleSwitch.state = .on
+        toggleSwitch.state = state
         _ = SettingsWindowController.shared.perform(Selector(("commandTrackingDidChange:")), with: toggleSwitch)
-
-        XCTAssertTrue(
-            ShellIntegrationInstaller.isInstalled(inDirectory: root),
-            "flipping the switch ON must install the shell integration scripts into the seam root"
-        )
-        XCTAssertEqual(
-            currentEnvValue("ZDOTDIR"), root.appendingPathComponent("zsh").path,
-            "flipping the switch ON must point ZDOTDIR at the installed root"
-        )
-
-        toggleSwitch.state = .off
-        _ = SettingsWindowController.shared.perform(Selector(("commandTrackingDidChange:")), with: toggleSwitch)
-
-        XCTAssertNotEqual(
-            currentEnvValue("ZDOTDIR"), root.appendingPathComponent("zsh").path,
-            "flipping the switch OFF must remove the env injection (ZDOTDIR no longer points at the seam root)"
-        )
     }
 
-    // MARK: - (B) initial-state seeding, via the existing singleton-independent seam
+    func test_commandTrackingDidChange_onInstallsAndCreatesMarker_offDeletesMarker_environmentUnchanged() throws {
+        let root = try makeTempDir()
+        SettingsWindowController.shared._shellIntegrationRootForTesting = root
+        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+        let before = trackedEnvSnapshot()
+        let fullBefore = ProcessInfo.processInfo.environment
+
+        try flipCommandTrackingSwitch(to: .on)
+
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root), "ON must install missing scripts")
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root), "ON must create the marker")
+        XCTAssertTrue(CommandTrackingSettings.trackingEnabled)
+        XCTAssertEqual(trackedEnvSnapshot(), before, "flipping ON must not change the process environment")
+        XCTAssertEqual(ProcessInfo.processInfo.environment, fullBefore)
+
+        try flipCommandTrackingSwitch(to: .off)
+
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root), "OFF must delete the marker")
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root), "OFF keeps the scripts")
+        XCTAssertFalse(CommandTrackingSettings.trackingEnabled)
+        XCTAssertEqual(trackedEnvSnapshot(), before, "flipping OFF must not change the process environment")
+        XCTAssertEqual(ProcessInfo.processInfo.environment, fullBefore)
+    }
+
+    func test_commandTrackingDidChange_onWithUnwritableMarkerLocation_leavesMarkerAbsentAndReportsError() throws {
+        let root = try makeTempDir()
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        let markerDirectory = ShellIntegrationInstaller.trackingMarkerPath(in: root).deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: markerDirectory.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: markerDirectory.path) }
+        SettingsWindowController.shared._shellIntegrationRootForTesting = root
+        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+        var reportedErrors: [String] = []
+        ShellIntegrationActivation._errorReporterForTesting = { reportedErrors.append($0) }
+        addTeardownBlock { ShellIntegrationActivation._errorReporterForTesting = nil }
+
+        try flipCommandTrackingSwitch(to: .on)
+
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertEqual(reportedErrors.count, 1, "\(reportedErrors)")
+        XCTAssertTrue(
+            reportedErrors.allSatisfy { $0.contains("create") && $0.contains("marker") },
+            "the report must name the marker creation failure, got \(reportedErrors)")
+    }
+
+    func test_commandTrackingDidChange_off_reinstallsMissingScriptsAndRemovesMarker() throws {
+        let root = try makeTempDir()
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: root)
+        try FileManager.default.removeItem(at: ShellIntegrationInstaller.calyxZshPath(in: root))
+        SettingsWindowController.shared._shellIntegrationRootForTesting = root
+        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+        let before = trackedEnvSnapshot()
+
+        try flipCommandTrackingSwitch(to: .off)
+
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root), "OFF must still restore missing scripts")
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertEqual(trackedEnvSnapshot(), before)
+    }
+
+    func test_commandTrackingDidChange_togglingAfterACleanSync_neverWarns() throws {
+        let root = try makeTempDir()
+        ShellIntegrationActivation._resetSessionStateForTesting()
+        var warnings: [String] = []
+        ShellIntegrationActivation._warningReporterForTesting = { warnings.append($0) }
+        addTeardownBlock {
+            ShellIntegrationActivation._warningReporterForTesting = nil
+            ShellIntegrationActivation._resetSessionStateForTesting()
+        }
+        SettingsWindowController.shared._shellIntegrationRootForTesting = root
+        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+
+        try flipCommandTrackingSwitch(to: .on)
+        try flipCommandTrackingSwitch(to: .off)
+        try flipCommandTrackingSwitch(to: .on)
+
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertEqual(warnings, [])
+        XCTAssertFalse(ShellIntegrationActivation.hasIntegrationProblem)
+    }
+
+    func test_toggleOnOffThenReloadConfig_afterGhosttyAppExists_doesNotCrash() throws {
+        let controller = GhosttyAppController.shared
+        XCTAssertEqual(controller.readiness, .ready, "the regression needs a live ghostty app to reload against")
+        let root = try makeTempDir()
+        SettingsWindowController.shared._shellIntegrationRootForTesting = root
+        addTeardownBlock { SettingsWindowController.shared._shellIntegrationRootForTesting = nil }
+        let before = trackedEnvSnapshot()
+
+        for _ in 0..<3 {
+            try flipCommandTrackingSwitch(to: .on)
+            controller.reloadConfig()
+            try flipCommandTrackingSwitch(to: .off)
+            controller.reloadConfig()
+        }
+
+        XCTAssertEqual(trackedEnvSnapshot(), before)
+        XCTAssertEqual(controller.readiness, .ready)
+    }
 
     private let settingsSuiteName = "com.calyx.tests.CommandTrackingSettingsToggleWiringTests"
-
-    private var originalZdotdir: String?
-    private var originalXdgDataDirs: String?
-    private var originalCalyxZshZdotdir: String?
 
     override func setUp() {
         super.setUp()
         CommandTrackingSettings._testUseSuite(named: settingsSuiteName)
-        originalZdotdir = ProcessInfo.processInfo.environment["ZDOTDIR"]
-        originalXdgDataDirs = ProcessInfo.processInfo.environment["XDG_DATA_DIRS"]
-        originalCalyxZshZdotdir = ProcessInfo.processInfo.environment["CALYX_ZSH_ZDOTDIR"]
     }
 
     override func tearDown() {
         CommandTrackingSettings._testTeardownSuite(named: settingsSuiteName)
-        for (name, value) in [
-            ("ZDOTDIR", originalZdotdir),
-            ("XDG_DATA_DIRS", originalXdgDataDirs),
-            ("CALYX_ZSH_ZDOTDIR", originalCalyxZshZdotdir),
-        ] {
-            if let value {
-                setenv(name, value, 1)
-            } else {
-                unsetenv(name)
-            }
-        }
         super.tearDown()
     }
 

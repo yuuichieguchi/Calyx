@@ -74,6 +74,7 @@ final class SurfaceRegistry {
     /// when the `DEBUG` compilation condition is set. DO NOT use from
     /// production code.
     private var _testViewsByID: [UUID: SurfaceView] = [:]
+    private var _testControllersByID: [UUID: GhosttySurfaceController] = [:]
     #endif
 
     var count: Int { entries.count }
@@ -186,6 +187,7 @@ final class SurfaceRegistry {
             // `view(for:)`/`id(for:)`) correctly stop resolving it
             // afterward, matching what destroying a real entry does.
             _testViewsByID.removeValue(forKey: id)
+            _testControllersByID.removeValue(forKey: id)
             _testNeedsConfirmQuitByID.removeValue(forKey: id)
             _testBeingDestroyedIDs.remove(id)
             #endif
@@ -283,7 +285,12 @@ final class SurfaceRegistry {
     }
 
     func controller(for id: UUID) -> GhosttySurfaceController? {
+        #if DEBUG
+        if let entry = entries[id] { return entry.controller }
+        return _testControllersByID[id]
+        #else
         entries[id]?.controller
+        #endif
     }
 
     func state(for id: UUID) -> EntryState? {
@@ -347,12 +354,18 @@ final class SurfaceRegistry {
     /// `_testViewsByID` untouched, so `contains(_:)` kept reporting
     /// `true` for an ID that had just been torn down — an asymmetry
     /// with the production-entry path, where `destroySurface` always
-    /// makes `contains` flip to `false`). `allIDs` remains deliberately
-    /// NOT extended to see injected entries: no test needs iteration
-    /// over test-only entries. DO NOT use from production code.
+    /// makes `contains` flip to `false`). `allIDs` also includes injected
+    /// IDs, and `controller(for:)` resolves the controller registered
+    /// through `_testInsert(view:id:controller:)`. DO NOT use from
+    /// production code.
     func _testInsert(view: SurfaceView, id: UUID) {
         _testViewsByID[id] = view
         SurfaceLocator.shared.registerView(id: id, view: view)
+    }
+
+    func _testInsert(view: SurfaceView, id: UUID, controller: GhosttySurfaceController) {
+        _testInsert(view: view, id: id)
+        _testControllersByID[id] = controller
     }
 
     private var _testNeedsConfirmQuitByID: [UUID: Bool] = [:]

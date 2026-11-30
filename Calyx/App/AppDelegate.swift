@@ -16,6 +16,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     private let notificationClickRouter = NotificationClickRouter()
     private var pendingURLs: [URL] = []
     private var quickTerminalController: QuickTerminalController?
+    private var shellIntegrationFolderWatcher: ShellIntegrationFolderWatcher?
     /// The `.calyxIPCStateDidChange` observer `startUsageLedger` installs;
     /// removed when this delegate goes away.
     private var usageIPCStateObservation: NotificationObservation?
@@ -69,6 +70,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// if no open window does.
     func windowController(owningSurface id: UUID) -> CalyxWindowController? {
         windowControllers.first { $0.windowSession.groups.tabAndGroup(owningSurface: id) != nil }
+    }
+
+    func clipboardConfirmationPresenter(for surface: GhosttySurfaceController) -> ClipboardConfirmationPresenter? {
+        for controller in windowControllers {
+            if let presenter = controller.clipboardConfirmationPresenter(for: surface) {
+                return presenter
+            }
+        }
+        return quickTerminalController?.clipboardConfirmationPresenter(for: surface)
     }
 
     /// The split container that shows `surfaceID`'s leaf: its window's
@@ -503,25 +513,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     var _shellIntegrationRootForTesting: URL?
     #endif
 
-    /// If command tracking is enabled (`CommandTrackingSettings
-    /// .trackingEnabled`), installs Calyx's own zsh/fish command-log
-    /// shell integration scripts and points this process's environment
-    /// at them (`CalyxShellIntegrationEnvironment.apply(rootDirectory:)`)
-    /// -- every surface's child shell inherits this process's own
-    /// environment fresh at launch, so a toggle change takes effect from
-    /// the next NEW terminal without an app restart, matching
-    /// `applyGhosttyResourcesDirEnvironmentIfNeeded()`'s own env-based
-    /// injection point. Run right after that method so both env
-    /// mutations land before `GhosttyAppController.shared` is ever
-    /// touched.
-    func applyCalyxShellIntegrationIfEnabled() {
-        guard CommandTrackingSettings.trackingEnabled else { return }
+    func prepareCalyxShellIntegration() {
         #if DEBUG
         let root = _shellIntegrationRootForTesting ?? ShellIntegrationInstaller.defaultInstallDirectory
         #else
         let root = ShellIntegrationInstaller.defaultInstallDirectory
         #endif
-        ShellIntegrationActivation.activateIfPossible(root: root)
+        ShellIntegrationActivation.prepareAtLaunch(root: root, trackingEnabled: CommandTrackingSettings.trackingEnabled)
+    }
+
+    private func startShellIntegrationFolderWatcher() {
+        let watcher = ShellIntegrationFolderWatcher(
+            root: ShellIntegrationInstaller.defaultInstallDirectory,
+            trackingEnabled: { CommandTrackingSettings.trackingEnabled }
+        )
+        watcher.start()
+        shellIntegrationFolderWatcher = watcher
     }
 
     // MARK: - Agent Hooks
@@ -1061,11 +1068,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
         CommandLogStore.shared.reader = GhosttyCommandOutputReader()
 
         applyGhosttyResourcesDirEnvironmentIfNeeded()
-        applyCalyxShellIntegrationIfEnabled()
+        prepareCalyxShellIntegration()
+        startShellIntegrationFolderWatcher()
 
         if let binPath = Bundle.main.resourceURL?.appendingPathComponent("bin").path {
-            let currentPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
-            setenv("PATH", "\(binPath):\(currentPath)", 1)
+            let currentPath = LaunchEnvironment.value("PATH") ?? "/usr/bin:/bin"
+            LaunchEnvironment.set("PATH", "\(binPath):\(currentPath)")
         }
 
         let controller = GhosttyAppController.shared
@@ -1196,6 +1204,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
 
         PaneNotificationLedger.shared.removeAllPaneNotifications()
         SecureInputChannel.shared.stop()
+        shellIntegrationFolderWatcher?.stop()
 
         isApplicationTerminating = true
 

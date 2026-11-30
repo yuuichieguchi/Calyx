@@ -271,6 +271,7 @@ final class HookScriptLivenessTests: XCTestCase {
     }
 
     func test_zsh_calyxPost_onlyPostsForTheLiveMatchingProcess() throws {
+        try Data().write(to: URL(fileURLWithPath: tempDir + "/command-tracking-enabled"))
         try assertShellLiveness(interpreter: "/bin/zsh", extraArgs: ["-f"],
                                 body: ShellIntegrationInstaller.calyxZshBody, label: "zsh")
     }
@@ -279,8 +280,10 @@ final class HookScriptLivenessTests: XCTestCase {
         guard let fish = try locateExecutable(named: "fish") else {
             throw XCTSkip("fish is not installed on this host")
         }
+        let markerPath = tempDir + "/fish-tracking-marker"
+        try Data().write(to: URL(fileURLWithPath: markerPath))
         try assertShellLiveness(interpreter: fish, extraArgs: ["--no-config"],
-                                body: ShellIntegrationInstaller.fishIntegrationBody, label: "fish")
+                                body: ShellIntegrationInstaller.fishIntegrationBody(markerPath: markerPath), label: "fish")
     }
 
     func test_zshAndFish_bodiesUseTheSpecifiedLivenessIdioms() {
@@ -289,7 +292,7 @@ final class HookScriptLivenessTests: XCTestCase {
         XCTAssertTrue(zsh.contains(#"${(j: :)${=$(TZ=UTC LC_ALL=C command ps -p "$pid" -o lstart=)}}"#),
                       "zsh must normalise ps lstart with ${(j: :)${=...}}")
         XCTAssertTrue(zsh.contains("\"pidStart\""))
-        let fish = ShellIntegrationInstaller.fishIntegrationBody
+        let fish = ShellIntegrationInstaller.fishIntegrationBody(markerPath: tempDir + "/fish-tracking-marker")
         XCTAssertTrue(fish.contains("command kill -0"), "fish must use command kill -0")
         XCTAssertTrue(fish.contains("string split -n ' '") && fish.contains("string join ' '"),
                       "fish must normalise ps lstart with string split -n ' ' | string join ' '")

@@ -65,9 +65,10 @@ final class SessionCommandSynthesizerArgvTests: XCTestCase {
 
     func test_remoteAttachCommand_argvAbsentOrEmpty_unchanged() {
         let ssh = FixedSSHResolver(path: "/usr/bin/ssh")
-        let expected = "'/usr/bin/ssh' -t -- 'box' '$HOME/.calyx/bin/calyx-session attach '\\''SID'\\'' --create --cwd '\\''/w/t'\\'''"
-        XCTAssertEqual(SessionCommandSynthesizer.remoteAttachCommand(host: "box", sessionID: "SID", cwd: "/w/t", sshResolver: ssh), expected)
-        XCTAssertEqual(SessionCommandSynthesizer.remoteAttachCommand(host: "box", sessionID: "SID", cwd: "/w/t", argv: [], sshResolver: ssh), expected)
+        let originals = CalyxShellIntegrationEnvironment.OriginalLaunchValues(zdotdir: nil, xdgDataDirs: nil)
+        let expected = "/usr/bin/env -u CALYX_ZSH_ZDOTDIR -u ZDOTDIR -u XDG_DATA_DIRS '/usr/bin/ssh' -t -- 'box' '$HOME/.calyx/bin/calyx-session attach '\\''SID'\\'' --create --cwd '\\''/w/t'\\'''"
+        XCTAssertEqual(SessionCommandSynthesizer.remoteAttachCommand(host: "box", sessionID: "SID", cwd: "/w/t", sshResolver: ssh, originalLaunchValues: originals), expected)
+        XCTAssertEqual(SessionCommandSynthesizer.remoteAttachCommand(host: "box", sessionID: "SID", cwd: "/w/t", argv: [], sshResolver: ssh, originalLaunchValues: originals), expected)
     }
 
     /// Both quoting layers, decoded by real shells: the local `/bin/sh -c`
