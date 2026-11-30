@@ -1,275 +1,275 @@
-//
-//  CalyxShellIntegrationEnvironmentTests.swift
-//  CalyxTests
-//
-//  Covers command-log shell integration env injection.
-//  Mirrors GhosttyResourcesDirEnvironmentTests' real-process-environment
-//  save/restore convention (this codebase's established precedent for
-//  this exact kind of direct setenv/getenv mutation -- see
-//  CalyxShellIntegrationEnvironment.swift's own header for why this
-//  follows that shape rather than an injected seam).
-//
-//  CalyxShellIntegrationEnvironment.apply/remove are no-op stubs this
-//  phase: every positive assertion below (a variable WAS set/changed) is
-//  therefore expected, and required, to fail. The two "must not clobber"
-//  tests each open with a sanity precondition proving the *normal*
-//  restore path works, so they too fail for the right reason rather than
-//  passing vacuously against a no-op.
-//
-
 import XCTest
+import AppKit
+import GhosttyKit
 @testable import Calyx
 
 final class CalyxShellIntegrationEnvironmentTests: XCTestCase {
 
-    private let zdotdirVariableName = "ZDOTDIR"
-    private let originalZdotdirVariableName = "CALYX_ZSH_ZDOTDIR"
-    private let xdgDataDirsVariableName = "XDG_DATA_DIRS"
+    private let root = URL(fileURLWithPath: "/opt/calyx-fixture/shell-integration")
+    private let zshDirectory = "/opt/calyx-fixture/shell-integration/zsh"
 
-    private var originalValues: [String: String?] = [:]
-    private var root: URL!
+    private func relay(launchZdotdir: String?, launchXdgDataDirs: String?) -> [String: String] {
+        CalyxShellIntegrationEnvironment.relayVariables(
+            rootDirectory: root,
+            launchZdotdir: launchZdotdir,
+            launchXdgDataDirs: launchXdgDataDirs
+        )
+    }
+
+    func test_bothUnset_pointsZdotdirAtZshDirAndInitializesXdgWithFishDefaults() {
+        XCTAssertEqual(
+            relay(launchZdotdir: nil, launchXdgDataDirs: nil),
+            [
+                "ZDOTDIR": zshDirectory,
+                "XDG_DATA_DIRS": "/opt/calyx-fixture/shell-integration:/usr/local/share:/usr/share",
+            ]
+        )
+    }
+
+    func test_zdotdirSet_savesOriginalIntoCalyxZshZdotdir() {
+        XCTAssertEqual(
+            relay(launchZdotdir: "/Users/alice/.config/zsh", launchXdgDataDirs: nil),
+            [
+                "ZDOTDIR": zshDirectory,
+                "CALYX_ZSH_ZDOTDIR": "/Users/alice/.config/zsh",
+                "XDG_DATA_DIRS": "/opt/calyx-fixture/shell-integration:/usr/local/share:/usr/share",
+            ]
+        )
+    }
+
+    func test_zdotdirSetToEmpty_countsAsSetAndIsSavedAsEmpty() {
+        let result = relay(launchZdotdir: "", launchXdgDataDirs: nil)
+        XCTAssertEqual(result["CALYX_ZSH_ZDOTDIR"], "")
+        XCTAssertEqual(result["ZDOTDIR"], zshDirectory)
+    }
+
+    func test_zdotdirAlreadyOurZshDir_doesNotSaveItAsTheOriginal() {
+        let result = relay(launchZdotdir: zshDirectory, launchXdgDataDirs: nil)
+        XCTAssertNil(result["CALYX_ZSH_ZDOTDIR"])
+        XCTAssertEqual(result["ZDOTDIR"], zshDirectory)
+    }
+
+    func test_xdgDataDirsSet_appendsRoot() {
+        XCTAssertEqual(
+            relay(launchZdotdir: nil, launchXdgDataDirs: "/opt/homebrew/share")["XDG_DATA_DIRS"],
+            "/opt/homebrew/share:/opt/calyx-fixture/shell-integration"
+        )
+    }
+
+    func test_xdgDataDirsSetToEmpty_appendsRootAfterEmptyEntry() {
+        XCTAssertEqual(
+            relay(launchZdotdir: nil, launchXdgDataDirs: "")["XDG_DATA_DIRS"],
+            ":/opt/calyx-fixture/shell-integration"
+        )
+    }
+
+    func test_xdgDataDirsAlreadyContainsRootAsExactEntry_effectiveValueUnchanged() {
+        let launch = "/opt/homebrew/share:/opt/calyx-fixture/shell-integration:/usr/share"
+        let result = relay(launchZdotdir: nil, launchXdgDataDirs: launch)
+        XCTAssertEqual(result["XDG_DATA_DIRS"] ?? launch, launch)
+        XCTAssertEqual(result["ZDOTDIR"], zshDirectory)
+    }
+
+    func test_xdgDataDirsContainsRootOnlyAsSubstring_stillAppendsRoot() {
+        XCTAssertEqual(
+            relay(launchZdotdir: nil, launchXdgDataDirs: "/opt/calyx-fixture/shell-integration-old")["XDG_DATA_DIRS"],
+            "/opt/calyx-fixture/shell-integration-old:/opt/calyx-fixture/shell-integration"
+        )
+    }
+
+    private func originals(zdotdir: String?, calyxZshZdotdir: String?, xdgDataDirs: String?) -> CalyxShellIntegrationEnvironment.OriginalLaunchValues {
+        CalyxShellIntegrationEnvironment.originalLaunchValues(
+            rootDirectory: root,
+            launchZdotdir: zdotdir,
+            launchCalyxZshZdotdir: calyxZshZdotdir,
+            launchXdgDataDirs: xdgDataDirs
+        )
+    }
+
+    private struct ZdotdirCase {
+        let name: String
+        let zdotdir: String?
+        let calyxZshZdotdir: String?
+        let expected: String?
+    }
+
+    private struct XdgCase {
+        let name: String
+        let launch: String?
+        let expected: String?
+    }
+
+    private var zdotdirCases: [ZdotdirCase] {
+        [
+            ZdotdirCase(name: "ZDOTDIR unset, CALYX_ZSH_ZDOTDIR unset", zdotdir: nil, calyxZshZdotdir: nil, expected: nil),
+            ZdotdirCase(name: "ZDOTDIR unset, CALYX_ZSH_ZDOTDIR set", zdotdir: nil, calyxZshZdotdir: "/Users/alice/.config/zsh", expected: nil),
+            ZdotdirCase(name: "ZDOTDIR user value, CALYX_ZSH_ZDOTDIR unset", zdotdir: "/Users/alice/zdot", calyxZshZdotdir: nil, expected: "/Users/alice/zdot"),
+            ZdotdirCase(name: "ZDOTDIR user value, CALYX_ZSH_ZDOTDIR set", zdotdir: "/Users/alice/zdot", calyxZshZdotdir: "/Users/alice/.config/zsh", expected: "/Users/alice/zdot"),
+            ZdotdirCase(name: "ZDOTDIR is root/zsh, CALYX_ZSH_ZDOTDIR unset", zdotdir: zshDirectory, calyxZshZdotdir: nil, expected: nil),
+            ZdotdirCase(name: "ZDOTDIR is root/zsh, CALYX_ZSH_ZDOTDIR set", zdotdir: zshDirectory, calyxZshZdotdir: "/Users/alice/.config/zsh", expected: "/Users/alice/.config/zsh"),
+        ]
+    }
+
+    private var xdgCases: [XdgCase] {
+        [
+            XdgCase(name: "XDG unset", launch: nil, expected: nil),
+            XdgCase(name: "XDG without root", launch: "/opt/homebrew/share:/opt/calyx-fixture/shell-integration-old:/usr/share",
+                    expected: "/opt/homebrew/share:/opt/calyx-fixture/shell-integration-old:/usr/share"),
+            XdgCase(name: "XDG with root first", launch: "/opt/calyx-fixture/shell-integration:/usr/local/share:/usr/share",
+                    expected: "/usr/local/share:/usr/share"),
+            XdgCase(name: "XDG with root in the middle", launch: "/opt/homebrew/share:/opt/calyx-fixture/shell-integration:/usr/share",
+                    expected: "/opt/homebrew/share:/usr/share"),
+            XdgCase(name: "XDG with root last", launch: "/opt/homebrew/share:/usr/share:/opt/calyx-fixture/shell-integration",
+                    expected: "/opt/homebrew/share:/usr/share"),
+            XdgCase(name: "XDG only root", launch: "/opt/calyx-fixture/shell-integration", expected: nil),
+            XdgCase(name: "XDG with root twice", launch: "/opt/calyx-fixture/shell-integration:/usr/share:/opt/calyx-fixture/shell-integration",
+                    expected: "/usr/share"),
+        ]
+    }
+
+    func test_originalLaunchValues_everyZdotdirAndXdgCombination() {
+        XCTAssertEqual(zdotdirCases.count * xdgCases.count, 42)
+        for zdotdirCase in zdotdirCases {
+            for xdgCase in xdgCases {
+                XCTAssertEqual(
+                    originals(zdotdir: zdotdirCase.zdotdir, calyxZshZdotdir: zdotdirCase.calyxZshZdotdir, xdgDataDirs: xdgCase.launch),
+                    CalyxShellIntegrationEnvironment.OriginalLaunchValues(zdotdir: zdotdirCase.expected, xdgDataDirs: xdgCase.expected),
+                    "[\(zdotdirCase.name), \(xdgCase.name)]"
+                )
+            }
+        }
+    }
+
+    func test_originalLaunchValues_launchedFromABashPaneInsideCalyx_recoversTheUsersValues() {
+        XCTAssertEqual(
+            originals(
+                zdotdir: zshDirectory,
+                calyxZshZdotdir: "/Users/alice/.config/zsh",
+                xdgDataDirs: "/opt/calyx-fixture/shell-integration:/usr/local/share:/usr/share"
+            ),
+            CalyxShellIntegrationEnvironment.OriginalLaunchValues(zdotdir: "/Users/alice/.config/zsh", xdgDataDirs: "/usr/local/share:/usr/share")
+        )
+    }
+}
+
+@MainActor
+final class NewPaneShellIntegrationReinstallTests: XCTestCase {
+
+    private let dummyApp: ghostty_app_t = UnsafeMutableRawPointer(bitPattern: 1)!
+    private var originalSurfaceNew: ((ghostty_app_t, UnsafePointer<ghostty_surface_config_s>) -> ghostty_surface_t?)!
+
+    private let settingsSuiteName = "com.calyx.tests.NewPaneShellIntegrationReinstallTests"
 
     override func setUp() {
         super.setUp()
-        for name in [zdotdirVariableName, originalZdotdirVariableName, xdgDataDirsVariableName] {
-            originalValues[name] = ProcessInfo.processInfo.environment[name]
-        }
-        root = URL(fileURLWithPath: "/opt/calyx-fixture/shell-integration")
+        CommandTrackingSettings._testUseSuite(named: settingsSuiteName)
+        ShellIntegrationActivation._resetSessionStateForTesting()
+        originalSurfaceNew = GhosttySurfaceController.surfaceNewFunction
+        GhosttySurfaceController.surfaceNewFunction = { _, _ in nil }
     }
 
     override func tearDown() {
-        for (name, value) in originalValues {
-            if let value {
-                setenv(name, value, 1)
-            } else {
-                unsetenv(name)
-            }
-        }
-        originalValues = [:]
-        root = nil
+        GhosttySurfaceController.surfaceNewFunction = originalSurfaceNew
+        ShellIntegrationActivation._installRootOverrideForTesting = nil
+        ShellIntegrationActivation._warningReporterForTesting = nil
+        ShellIntegrationActivation._resetSessionStateForTesting()
+        CommandTrackingSettings._testTeardownSuite(named: settingsSuiteName)
         super.tearDown()
     }
 
-    private func currentValue(_ name: String) -> String? {
-        getenv(name).map { String(cString: $0) }
+    private func makeTempDir() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NewPaneShellIntegrationReinstallTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
     }
 
-    private var expectedZdotdir: String { root.appendingPathComponent("zsh").path }
-
-    // MARK: - apply(rootDirectory:) — ZDOTDIR
-
-    func test_apply_setsZdotdirToRootZshSubdirectory() {
-        unsetenv(zdotdirVariableName)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(zdotdirVariableName), expectedZdotdir,
-                       "apply must point ZDOTDIR at <rootDirectory>/zsh")
+    private func createPane() {
+        let controller = GhosttySurfaceController(app: dummyApp, baseConfig: ghostty_surface_config_s(), view: SurfaceView(frame: .zero))
+        XCTAssertNil(controller, "the stubbed surfaceNew returns nil, so no surface may be created")
     }
 
-    func test_apply_withExistingZdotdir_savesOriginalIntoCalyxZshZdotdir() {
-        setenv(zdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        unsetenv(originalZdotdirVariableName)
+    func test_newPane_reinstallsDeletedScripts() throws {
+        let root = try makeTempDir()
+        ShellIntegrationActivation._installRootOverrideForTesting = root
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        try FileManager.default.removeItem(at: ShellIntegrationInstaller.calyxZshPath(in: root))
+        XCTAssertFalse(ShellIntegrationInstaller.isInstalled(inDirectory: root))
 
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
+        createPane()
 
-        XCTAssertEqual(currentValue(originalZdotdirVariableName), "/Users/alice/.config/zsh",
-                       "an existing ZDOTDIR must be preserved into CALYX_ZSH_ZDOTDIR before being overwritten")
-        XCTAssertEqual(currentValue(zdotdirVariableName), expectedZdotdir)
-    }
-
-    func test_apply_withNoExistingZdotdir_leavesCalyxZshZdotdirUnset() {
-        unsetenv(zdotdirVariableName)
-        unsetenv(originalZdotdirVariableName)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
-        XCTAssertNil(
-            currentValue(originalZdotdirVariableName),
-            "with no original ZDOTDIR, CALYX_ZSH_ZDOTDIR must be ABSENT (not present-and-empty) -- " +
-            "the installed .zshenv distinguishes unset (fall back to $HOME) from set-to-empty via " +
-            "${CALYX_ZSH_ZDOTDIR+X}, matching ghostty's own GHOSTTY_ZSH_ZDOTDIR chain"
-        )
-    }
-
-    func test_apply_withZdotdirGenuinelyChangedExternally_overwritesTheStaleCalyxZshZdotdir() {
-        // ZDOTDIR now holds a genuinely DIFFERENT external value (not
-        // our own installed dir) -- e.g. some other tool re-pointed it
-        // between two apply() calls. re-deriving CALYX_ZSH_ZDOTDIR from
-        // that current (non-ours) value is correct: it's a real change
-        // to preserve, not our own prior effect to avoid re-capturing.
-        setenv(zdotdirVariableName, "/Users/alice/.config/zsh-v2", 1)
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh-stale", 1)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(originalZdotdirVariableName), "/Users/alice/.config/zsh-v2")
-    }
-
-    func test_apply_reapplyWhileZdotdirAlreadyOurs_doesNotClobberTheSavedOriginal() {
-        // A re-`apply()` call (e.g. a second surface
-        // launching, or a Settings toggle flip) while ZDOTDIR ALREADY
-        // points at our own installed zsh dir (the previous apply()'s
-        // own effect) must NOT re-capture that as "the original" --
-        // doing so would clobber the correctly-saved true original with
-        // our own path, permanently losing it.
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        setenv(zdotdirVariableName, expectedZdotdir, 1)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root))
         XCTAssertEqual(
-            currentValue(originalZdotdirVariableName), "/Users/alice/.config/zsh",
-            "apply() must not clobber the saved original when ZDOTDIR already points at our own dir"
-        )
-        XCTAssertEqual(currentValue(zdotdirVariableName), expectedZdotdir)
-    }
-
-    // MARK: - apply(rootDirectory:) — XDG_DATA_DIRS
-
-    func test_apply_withXdgDataDirsUnset_initializesWithRootAndFishDefaults() {
-        unsetenv(xdgDataDirsVariableName)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(xdgDataDirsVariableName), "\(root.path):/usr/local/share:/usr/share",
-                       "an unset XDG_DATA_DIRS must be initialized to root + fish's own documented defaults")
-    }
-
-    func test_apply_withXdgDataDirsSet_appendsRootRatherThanReplacing() {
-        setenv(xdgDataDirsVariableName, "/opt/homebrew/share:/usr/local/share", 1)
-
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-
-        let value = currentValue(xdgDataDirsVariableName)
-        XCTAssertEqual(
-            value, "/opt/homebrew/share:/usr/local/share:\(root.path)",
-            "an existing XDG_DATA_DIRS must be preserved with root appended, not overwritten -- ghostty's own " +
-            "fish setup does the same append (not replace) so the two coexist"
+            try String(contentsOf: ShellIntegrationInstaller.calyxZshPath(in: root), encoding: .utf8),
+            ShellIntegrationInstaller.calyxZshBody
         )
     }
 
-    func test_apply_reapplyWithoutRemove_doesNotDuplicateRootInXdgDataDirs() {
-        // A re-`apply()` call (e.g. a second surface
-        // launching, or a Settings toggle flip) without an intervening
-        // `remove()` must not append root a second time -- ZDOTDIR
-        // already got this same re-apply idempotency; XDG_DATA_DIRS is
-        // bounded (harmless duplicate PATH-like entry) but should match.
-        unsetenv(xdgDataDirsVariableName)
+    func test_newPane_settingOn_createsTheMissingMarker() throws {
+        let root = try makeTempDir()
+        ShellIntegrationActivation._installRootOverrideForTesting = root
+        CommandTrackingSettings.trackingEnabled = true
 
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
-        CalyxShellIntegrationEnvironment.apply(rootDirectory: root)
+        createPane()
 
-        let entries = currentValue(xdgDataDirsVariableName)?
-            .split(separator: ":", omittingEmptySubsequences: false)
-            .map(String.init) ?? []
-        XCTAssertEqual(
-            entries.filter { $0 == root.path }.count, 1,
-            "root must occur exactly once in XDG_DATA_DIRS after two apply() calls, found in: \(entries)"
-        )
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root))
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
     }
 
-    // MARK: - remove(rootDirectory:) — ZDOTDIR restore
+    func test_newPane_settingOff_removesAStrayMarker() throws {
+        let root = try makeTempDir()
+        ShellIntegrationActivation._installRootOverrideForTesting = root
+        CommandTrackingSettings.trackingEnabled = false
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: root)
 
-    func test_remove_restoresOriginalZdotdirWhenCurrentValueStillPointsAtOurDir() {
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        setenv(zdotdirVariableName, expectedZdotdir, 1)
+        createPane()
 
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(zdotdirVariableName), "/Users/alice/.config/zsh",
-                       "remove() must restore ZDOTDIR to the saved original when the current value is still ours")
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root))
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
     }
 
-    func test_remove_withNoSavedOriginal_unsetsZdotdirWhenCurrentValueStillPointsAtOurDir() {
-        unsetenv(originalZdotdirVariableName)
-        setenv(zdotdirVariableName, expectedZdotdir, 1)
+    func test_newPane_afterACleanSync_warnsAboutExternalDrift() throws {
+        let root = try makeTempDir()
+        ShellIntegrationActivation._installRootOverrideForTesting = root
+        CommandTrackingSettings.trackingEnabled = true
+        var warnings: [String] = []
+        ShellIntegrationActivation._warningReporterForTesting = { warnings.append($0) }
+        createPane()
+        XCTAssertEqual(warnings, [], "precondition: the first sync never warns")
+        try ShellIntegrationInstaller.removeTrackingMarker(inDirectory: root)
 
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
+        createPane()
 
-        XCTAssertNil(currentValue(zdotdirVariableName),
-                     "with nothing saved to restore, remove() must unset ZDOTDIR entirely (the pre-apply state)")
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertTrue(ShellIntegrationActivation.hasIntegrationProblem)
     }
+}
 
-    func test_remove_doesNotClobberZdotdirChangedBySomeoneElseAfterApply() {
-        // Sanity precondition: remove() DOES restore ZDOTDIR in the
-        // normal case (current value still points at our own installed
-        // dir) -- proven first so the negative assertion below is caused
-        // specifically by the deliberate mismatch, not by remove() being
-        // a no-op in general.
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        setenv(zdotdirVariableName, expectedZdotdir, 1)
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-        XCTAssertEqual(currentValue(zdotdirVariableName), "/Users/alice/.config/zsh",
-                       "precondition: remove() must restore ZDOTDIR in the normal (still-ours) case")
+final class CalyxTestsNeverMutateProcessEnvironmentTests: XCTestCase {
 
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        setenv(zdotdirVariableName, "/some/other/tools/zdotdir", 1)
-
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(zdotdirVariableName), "/some/other/tools/zdotdir",
-                       "remove() must NOT clobber ZDOTDIR once it no longer points at our own installed dir")
-    }
-
-    func test_remove_unconditionallyUnsetsCalyxZshZdotdirEvenWhenZdotdirNoLongerOurs() {
-        // CALYX_ZSH_ZDOTDIR is purely our own internal
-        // bookkeeping variable -- remove() must clear it as part of
-        // undoing everything apply() might have set, regardless of
-        // whether the ZDOTDIR-restore branch itself even ran.
-        setenv(originalZdotdirVariableName, "/Users/alice/.config/zsh", 1)
-        setenv(zdotdirVariableName, "/some/other/tools/zdotdir", 1)
-
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        XCTAssertNil(currentValue(originalZdotdirVariableName),
-                     "remove() must unset CALYX_ZSH_ZDOTDIR unconditionally, even when ZDOTDIR no longer " +
-                     "points at our own installed dir")
-    }
-
-    // MARK: - remove(rootDirectory:) — XDG_DATA_DIRS
-
-    func test_remove_removesRootFromXdgDataDirsWhenPresent() {
-        setenv(xdgDataDirsVariableName, "/opt/homebrew/share:\(root.path):/usr/local/share", 1)
-
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        let value = currentValue(xdgDataDirsVariableName)
-        XCTAssertEqual(value, "/opt/homebrew/share:/usr/local/share",
-                       "remove() must strip only our own root entry out of XDG_DATA_DIRS, preserving the rest")
-    }
-
-    func test_remove_doesNotClobberXdgDataDirsWhenRootAbsent() {
-        // Sanity precondition, same shape as the ZDOTDIR mismatch test
-        // above.
-        setenv(xdgDataDirsVariableName, "/opt/homebrew/share:\(root.path)", 1)
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-        XCTAssertEqual(currentValue(xdgDataDirsVariableName), "/opt/homebrew/share",
-                       "precondition: remove() must strip root from XDG_DATA_DIRS in the normal case")
-
-        setenv(xdgDataDirsVariableName, "/opt/homebrew/share:/usr/local/share", 1)
-
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        XCTAssertEqual(currentValue(xdgDataDirsVariableName), "/opt/homebrew/share:/usr/local/share",
-                       "remove() must leave XDG_DATA_DIRS untouched when it never contained our root at all")
-    }
-
-    func test_remove_whenStrippingRootLeavesExactlyTheFishDefault_unsetsXdgDataDirsEntirely() {
-        // apply() initializes XDG_DATA_DIRS to
-        // "<root>:/usr/local/share:/usr/share" when it was unset --
-        // remove() can't know statefully (across process launches)
-        // whether a given apply() initialized vs. appended, so it
-        // approximates: stripping our root and landing on EXACTLY fish's
-        // own default search path is treated as "we must have
-        // initialized it" and the variable is unset entirely, restoring
-        // the pre-apply (unset) state exactly.
-        setenv(xdgDataDirsVariableName, "\(root.path):/usr/local/share:/usr/share", 1)
-
-        CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-
-        XCTAssertNil(currentValue(xdgDataDirsVariableName),
-                     "stripping root and landing on exactly fish's own default search path must unset " +
-                     "XDG_DATA_DIRS entirely, not leave it set to that reconstructed default string")
+    func test_noTestSourceCallsSetenvUnsetenvOrPutenv() throws {
+        let testsRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let forbidden = ["set", "unset", "put"].map { $0 + "env(" }
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: testsRoot, includingPropertiesForKeys: nil))
+        var offenders: [String] = []
+        var scannedFiles = 0
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            scannedFiles += 1
+            let source = try String(contentsOf: url, encoding: .utf8)
+            for (index, line) in source.components(separatedBy: "\n").enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                for call in forbidden where code.range(of: "\\b" + NSRegularExpression.escapedPattern(for: call), options: .regularExpression) != nil {
+                    offenders.append("\(url.lastPathComponent):\(index + 1)")
+                }
+            }
+        }
+        XCTAssertGreaterThan(scannedFiles, 100)
+        XCTAssertEqual(offenders, [], "tests must inject environment values through LaunchEnvironment instead of mutating the process environment")
     }
 }

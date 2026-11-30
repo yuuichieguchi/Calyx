@@ -192,14 +192,9 @@ final class SessionReconnectGracePositiveSignalSeamTests: XCTestCase {
     /// reset the count anyway. The seeded count must still read `2`
     /// well past the (tiny, overridden) grace window.
     func test_probeReportsNotEstablished_attemptCountStaysUnchanged() {
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let fixture = driveReconnect(probe: { .notEstablished })
@@ -227,14 +222,9 @@ final class SessionReconnectGracePositiveSignalSeamTests: XCTestCase {
     /// coverage of the grace-period-alone fix, but now driven
     /// explicitly through the probe rather than surface identity alone.
     func test_probeReportsEstablished_attemptCountResets() {
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let fixture = driveReconnect(probe: { .established })
@@ -257,14 +247,9 @@ final class SessionReconnectGracePositiveSignalSeamTests: XCTestCase {
     /// like an explicit `.notEstablished` answer, not like success. The
     /// seeded count must stay unchanged.
     func test_probeThrows_attemptCountStaysUnchanged() {
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let fixture = driveReconnect(probe: { throw ProbeFailure() })

@@ -30,9 +30,29 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     }
 
     #if DEBUG
+    static var surfaceNewFunction: (ghostty_app_t, UnsafePointer<ghostty_surface_config_s>) -> ghostty_surface_t? = { app, config in
+        GhosttyFFI.surfaceNew(app, config: config)
+    }
+    #else
+    static let surfaceNewFunction: (ghostty_app_t, UnsafePointer<ghostty_surface_config_s>) -> ghostty_surface_t? = { app, config in
+        GhosttyFFI.surfaceNew(app, config: config)
+    }
+    #endif
+
+    #if DEBUG
     static var surfaceFreeFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceFree
     #else
     static let surfaceFreeFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceFree
+    #endif
+
+    #if DEBUG
+    static var surfaceSetFocusFunction: (ghostty_surface_t, Bool) -> Void = { GhosttyFFI.surfaceSetFocus($0, focused: $1) }
+    static var surfaceRefreshFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceRefresh
+    static var surfaceSetContentScaleFunction: (ghostty_surface_t, Double, Double) -> Void = { GhosttyFFI.surfaceSetContentScale($0, xScale: $1, yScale: $2) }
+    #else
+    static let surfaceSetFocusFunction: (ghostty_surface_t, Bool) -> Void = { GhosttyFFI.surfaceSetFocus($0, focused: $1) }
+    static let surfaceRefreshFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceRefresh
+    static let surfaceSetContentScaleFunction: (ghostty_surface_t, Double, Double) -> Void = { GhosttyFFI.surfaceSetContentScale($0, xScale: $1, yScale: $2) }
     #endif
 
     /// Unique identifier for this surface.
@@ -88,6 +108,8 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
             logger.warning("scale_factor not set by caller, using fallback 1.0")
         }
 
+        ShellIntegrationActivation.syncFolderForNewPane()
+
         // Inject CALYX_SURFACE_ID so the calyx-agent-hook script (installed
         // by ClaudeHooksConfigManager) can report this pane's Claude Code
         // lifecycle events back to the Agents sidebar, and
@@ -137,7 +159,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
                 return envVars.withUnsafeMutableBufferPointer { buffer -> ghostty_surface_t? in
                     config.env_vars = buffer.baseAddress
                     config.env_var_count = buffer.count
-                    return GhosttyFFI.surfaceNew(app, config: &config)
+                    return Self.surfaceNewFunction(app, &config)
                 }
             }
         }
@@ -177,8 +199,25 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     }
     #endif
 
+    var pendingClipboardConfirmation: ClipboardConfirmationToken? {
+        didSet {
+            let current = pendingClipboardConfirmation
+            if let oldValue, oldValue !== current {
+                oldValue.resolve(.superseded)
+            }
+            guard oldValue != nil || current != nil else { return }
+            GhosttyClipboard.deliveryScheduler { [weak self] in
+                guard let self else { return }
+                GhosttyClipboard.presenterLookup(self)?.deliver(current, for: self)
+            }
+        }
+    }
+
     func freeSurface() {
         guard let surface else { return }
+        GhosttyClipboard.presenterLookup(self)?.surfaceWillLeave(self)
+        pendingClipboardConfirmation?.resolve(.teardown, using: surface)
+        pendingClipboardConfirmation = nil
         Self.surfaceFreeFunction(surface)
         self.surface = nil
     }
@@ -201,13 +240,13 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Update the content scale factors.
     func setContentScale(_ scale: Double) {
         guard let surface else { return }
-        GhosttyFFI.surfaceSetContentScale(surface, xScale: scale, yScale: scale)
+        Self.surfaceSetContentScaleFunction(surface, scale, scale)
     }
 
     /// Set the content scale with independent x/y factors.
     func setContentScale(x xScale: Double, y yScale: Double) {
         guard let surface else { return }
-        GhosttyFFI.surfaceSetContentScale(surface, xScale: xScale, yScale: yScale)
+        Self.surfaceSetContentScaleFunction(surface, xScale, yScale)
     }
 
     // MARK: - Focus & Visibility
@@ -215,7 +254,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Set whether the surface is focused.
     func setFocus(_ focused: Bool) {
         guard let surface else { return }
-        GhosttyFFI.surfaceSetFocus(surface, focused: focused)
+        Self.surfaceSetFocusFunction(surface, focused)
     }
 
     /// Set whether the surface is occluded.
@@ -227,7 +266,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Request a redraw for the current surface.
     func refresh() {
         guard let surface else { return }
-        GhosttyFFI.surfaceRefresh(surface)
+        Self.surfaceRefreshFunction(surface)
     }
 
     /// Set the display ID (used for vsync with CVDisplayLink).

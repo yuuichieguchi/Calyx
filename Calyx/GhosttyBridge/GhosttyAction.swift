@@ -113,6 +113,9 @@ enum GhosttyActionRouter {
         case GHOSTTY_ACTION_OPEN_URL:
             return handleOpenURL(action.action.open_url)
 
+        case GHOSTTY_ACTION_SELECTION_CHANGED:
+            return true
+
         case GHOSTTY_ACTION_RING_BELL:
             return handleRingBell(app, target: target)
 
@@ -686,19 +689,19 @@ enum GhosttyActionRouter {
     }
 
     private static func handleOpenURL(_ value: ghostty_action_open_url_s) -> Bool {
-        guard let urlCStr = value.url else { return false }
-        let data = Data(bytes: urlCStr, count: Int(value.len))
-        guard let urlString = String(data: data, encoding: .utf8) else { return false }
-
-        let url: URL
-        if let candidate = URL(string: urlString), candidate.scheme != nil {
-            url = candidate
-        } else {
-            url = URL(fileURLWithPath: urlString)
-        }
-
+        let decoded = value.url.flatMap { String(data: Data(bytes: $0, count: Int(value.len)), encoding: .utf8) }
         switch value.kind {
-        case GHOSTTY_ACTION_OPEN_URL_KIND_TEXT:
+        case GHOSTTY_ACTION_OPEN_URL_KIND_TEXT, GHOSTTY_ACTION_OPEN_URL_KIND_HTML:
+            guard decoded != nil else { return false }
+        default:
+            break
+        }
+        let urlString = decoded ?? ""
+
+        switch OpenURLRouting.route(kind: value.kind, string: urlString) {
+        case .untrusted(let target):
+            return UntrustedURLOpener.open(target, effects: WorkspaceUntrustedURLEffects())
+        case .textEditor(let url):
             if let textEditor = NSWorkspace.shared.defaultTextEditor {
                 NSWorkspace.shared.open(
                     [url],
@@ -707,12 +710,12 @@ enum GhosttyActionRouter {
                 )
                 return true
             }
-        default:
-            break
+            NSWorkspace.shared.open(url)
+            return true
+        case .open(let url):
+            NSWorkspace.shared.open(url)
+            return true
         }
-
-        NSWorkspace.shared.open(url)
-        return true
     }
 
     /// `RING_BELL` is always surface-targeted — ghostty's own `ring_bell`

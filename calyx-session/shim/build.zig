@@ -33,6 +33,13 @@ pub fn build(b: *std.Build) void {
         .linkage = .static,
         .root_module = lib_mod,
     });
+    // Debug builds (cargo test/build) compile the bundled C dependencies
+    // (wuffs) with full UBSan instrumentation under Zig 0.17, whose
+    // runtime (and the compiler-rt it needs) a static library does not carry
+    // by default. Without this the
+    // consumer's link fails with undefined `___ubsan_handle_*` symbols.
+    lib.bundle_ubsan_rt = true;
+    lib.bundle_compiler_rt = true;
     b.installArtifact(lib);
 
     const lib_tests = b.addTest(.{ .root_module = lib_mod });

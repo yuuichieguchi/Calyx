@@ -50,10 +50,6 @@ final class GhosttyAppController {
         return GhosttyFFI.appNeedsConfirmQuit(app)
     }
 
-    /// Trusted paste content injected by the compose overlay.
-    /// When set, the next clipboard read will use this instead of NSPasteboard.
-    var trustedPasteContent: String? = nil
-
     // MARK: - Initialization
 
     private init() {
@@ -407,87 +403,55 @@ private func ghosttyActionCallback(
     }
 }
 
-/// Read clipboard callback - reads from NSPasteboard.
-/// If the clipboard content is potentially unsafe (contains newlines or
-/// bracketed-paste-end sequences), we show a confirmation dialog directly
-/// as a sheet on the surface's window. This bypasses NotificationCenter
-/// to avoid type-casting issues with C types in userInfo dictionaries.
 private func ghosttyReadClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
     _ location: ghostty_clipboard_e,
-    _ state: UnsafeMutableRawPointer?
-) -> Bool {
-    guard let userdata else { return false }
+    _ state: UnsafeMutableRawPointer?,
+    _ mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+    _ mimesLen: Int,
+    _ list: Bool
+) -> ghostty_clipboard_read_result_e {
+    guard let userdata else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
     nonisolated(unsafe) let safeUserdata = userdata
     nonisolated(unsafe) let safeState = state
-    MainActor.assumeIsolated {
+    let requestedMimes: [String] = mimes.map { pointer in
+        (0..<mimesLen).compactMap { index in pointer[index].map { String(cString: $0) } }
+    } ?? []
+    return MainActor.assumeIsolated {
         let surfaceView = GhosttyAppController.surfaceView(fromUserdata: safeUserdata)
-        guard let surface = surfaceView.surfaceController?.surface else { return }
-
-        // Check for trusted paste content (from compose overlay).
-        let appController = GhosttyAppController.shared
-        if let trusted = appController.trustedPasteContent {
-            appController.trustedPasteContent = nil
-            trusted.withCString { ptr in
-                GhosttyFFI.surfaceCompleteClipboardRequest(surface, data: ptr, state: safeState, confirmed: true)
-            }
-            return
-        }
-
-        let pasteboard: NSPasteboard
-        switch location {
-        case GHOSTTY_CLIPBOARD_SELECTION:
-            // macOS does not have a selection clipboard in the X11 sense.
-            // We use a custom pasteboard for compatibility.
-            pasteboard = .init(name: .init("com.calyx.selection"))
-        default:
-            pasteboard = .general
-        }
-
-        let str = pasteboard.string(forType: .string) ?? ""
-
-        str.withCString { ptr in
-            GhosttyFFI.surfaceCompleteClipboardRequest(surface, data: ptr, state: safeState, confirmed: false)
-        }
+        let clipboardLocation = ClipboardLocation(location)
+        let source = NSPasteboardClipboardWriter.pasteboard(for: clipboardLocation)
+            .map(PasteboardSnapshot.live) ?? PasteboardSnapshot.empty
+        return GhosttyClipboard.handleRead(
+            surfaceController: surfaceView.surfaceController,
+            location: clipboardLocation,
+            requestedMimes: requestedMimes,
+            list: list,
+            state: safeState,
+            source: source)
     }
-    return true
 }
 
-/// Confirm read clipboard callback - posts notification to show confirmation UI.
 private func ghosttyConfirmReadClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
-    _ string: UnsafePointer<CChar>?,
+    _ confirm: UnsafePointer<ghostty_clipboard_confirm_s>?,
     _ state: UnsafeMutableRawPointer?,
     _ request: ghostty_clipboard_request_e
 ) {
     guard let userdata else { return }
     nonisolated(unsafe) let safeUserdata = userdata
+    nonisolated(unsafe) let safeConfirm = confirm
     nonisolated(unsafe) let safeState = state
-    // Copy the string to a Swift String since the C memory may be freed after callback returns.
-    let contents: String
-    if let string {
-        contents = String(cString: string)
-    } else {
-        contents = ""
-    }
     MainActor.assumeIsolated {
         let surfaceView = GhosttyAppController.surfaceView(fromUserdata: safeUserdata)
-        guard let surface = surfaceView.surfaceController?.surface else { return }
-
-        NotificationCenter.default.post(
-            name: .ghosttyConfirmClipboard,
-            object: surfaceView,
-            userInfo: [
-                "contents": contents,
-                "surface": surface,
-                "state": safeState as Any,
-                "request": request,
-            ]
-        )
+        GhosttyClipboard.handleConfirm(
+            surfaceController: surfaceView.surfaceController,
+            confirm: safeConfirm,
+            state: safeState,
+            request: request)
     }
 }
 
-/// Write clipboard callback - writes to NSPasteboard.
 private func ghosttyWriteClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
     _ location: ghostty_clipboard_e,
@@ -495,39 +459,17 @@ private func ghosttyWriteClipboardCallback(
     _ contentsLen: Int,
     _ confirm: Bool
 ) {
-    guard let contents, contentsLen > 0 else { return }
-
-    // Find the first entry with a text/plain mime type, or fall back to the first entry.
-    var valueStr: String?
-    for i in 0..<contentsLen {
-        let entry = contents[i]
-        if let mime = entry.mime, let data = entry.data {
-            let mimeStr = String(cString: mime)
-            if mimeStr == "text/plain" {
-                valueStr = String(cString: data)
-                break
-            }
-        }
-    }
-    // Fallback: use the first entry's data if no text/plain was found.
-    if valueStr == nil, let data = contents[0].data {
-        valueStr = String(cString: data)
-    }
-
-    guard let valueStr else { return }
-
+    guard let userdata else { return }
+    nonisolated(unsafe) let safeUserdata = userdata
+    let copied = ClipboardContent.array(from: contents, count: contentsLen)
     MainActor.assumeIsolated {
-        let pasteboard: NSPasteboard
-        switch location {
-        case GHOSTTY_CLIPBOARD_SELECTION:
-            pasteboard = .init(name: .init("com.calyx.selection"))
-        default:
-            pasteboard = .general
-        }
-
-        // Write to clipboard (confirmation for writes would be handled separately if needed).
-        pasteboard.declareTypes([.string], owner: nil)
-        pasteboard.setString(valueStr, forType: .string)
+        let surfaceView = GhosttyAppController.surfaceView(fromUserdata: safeUserdata)
+        GhosttyClipboard.handleWrite(
+            surfaceController: surfaceView.surfaceController,
+            location: ClipboardLocation(location),
+            contents: copied,
+            confirm: confirm,
+            writer: NSPasteboardClipboardWriter())
     }
 }
 
@@ -578,7 +520,6 @@ extension Notification.Name {
     static let ghosttySearchTotal = Notification.Name("com.calyx.ghostty.searchTotal")
     static let ghosttySearchSelected = Notification.Name("com.calyx.ghostty.searchSelected")
     static let ghosttyGotoTab = Notification.Name("com.calyx.ghostty.gotoTab")
-    static let ghosttyConfirmClipboard = Notification.Name("com.calyx.ghostty.confirmClipboard")
     /// Posted for `GHOSTTY_ACTION_PROGRESS_REPORT` (OSC 9;4), an in-band
     /// signal for `AgentRegistry.handleProgressReport`'s Herdr-layer-2
     /// fallback. `userInfo["active"]` is `true` for `SET`/`INDETERMINATE`,

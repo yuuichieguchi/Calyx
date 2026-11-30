@@ -38,8 +38,8 @@ for arg in "$@"; do
     esac
 done
 
-EXPECTED_ZIG_MINOR="0.15"
-CELLAR_ZIG="/opt/homebrew/opt/zig@0.15/bin/zig"
+EXPECTED_ZIG_MINOR="0.17"
+CELLAR_ZIG="/opt/homebrew/opt/zig@0.17/bin/zig"
 
 if [ -n "${GVT_ZIG:-}" ]; then
     : # explicit override wins outright

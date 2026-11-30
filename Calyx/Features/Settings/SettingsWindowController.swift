@@ -888,12 +888,6 @@ class SettingsWindowController: NSWindowController {
         CockpitSettings.autoApproveEnabled = (sender.state == .on)
     }
 
-    /// Flipping ON installs+applies immediately (new panes only --
-    /// already-running shells keep whatever hooks/env they already
-    /// loaded). Flipping OFF only stops future env injection
-    /// (`CalyxShellIntegrationEnvironment.remove`); the `/command-event`
-    /// endpoint itself keeps accepting so an already-running pane's
-    /// hooks don't half-die mid-session.
     @objc private func commandTrackingDidChange(_ sender: NSSwitch) {
         let enabled = sender.state == .on
         CommandTrackingSettings.trackingEnabled = enabled
@@ -902,11 +896,7 @@ class SettingsWindowController: NSWindowController {
         #else
         let root = ShellIntegrationInstaller.defaultInstallDirectory
         #endif
-        if enabled {
-            ShellIntegrationActivation.activateIfPossible(root: root)
-        } else {
-            CalyxShellIntegrationEnvironment.remove(rootDirectory: root)
-        }
+        ShellIntegrationActivation.syncFolder(root: root, trackingEnabled: enabled)
     }
 
     @objc private func agentHookApprovalDidChange(_ sender: NSSwitch) {

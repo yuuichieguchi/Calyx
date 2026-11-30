@@ -1,9 +1,8 @@
 // WorktreeTaskSheetController.swift
 // Calyx
 //
-// Hosts WorktreeTaskSheetView in a sheet window, the same shape as
-// ClipboardConfirmationController. Describes the repository at the
-// pane's cwd on open; outside a repository the sheet still opens with an
+// Hosts WorktreeTaskSheetView in a sheet window. Describes the
+// repository at the pane's cwd on open; outside a repository the sheet still opens with an
 // error and Create disabled.
 
 import AppKit

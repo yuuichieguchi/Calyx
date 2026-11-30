@@ -1,116 +1,132 @@
-//
-//  AppDelegateApplyCalyxShellIntegrationTests.swift
-//  CalyxTests
-//
-//  Covers the command-log shell integration. Same shape and
-//  same reachability bounds as AppDelegateApplyGhosttyResourcesDirEnvironmentTests
-//  (see that file's own header for why applicationDidFinishLaunching
-//  itself is not exercisable from this test host): calls
-//  applyCalyxShellIntegrationIfEnabled() directly on a bare AppDelegate(),
-//  with _shellIntegrationRootForTesting standing in for
-//  ShellIntegrationInstaller.defaultInstallDirectory. This pins that the
-//  method itself correctly gates install+env-apply on
-//  CommandTrackingSettings.trackingEnabled. It cannot pin that
-//  applicationDidFinishLaunching actually calls this method, or that it
-//  runs after applyGhosttyResourcesDirEnvironmentIfNeeded() -- both are
-//  properties of applicationDidFinishLaunching's own body, verified by
-//  reading the diff, not by a test in this file.
-//
-//  Both assertions (installed + ZDOTDIR set) are stub-empty right now --
-//  applyCalyxShellIntegrationIfEnabled() does nothing -- so the enabled
-//  case fails first, for the right reason, before this test ever reaches
-//  the (currently vacuously-passing) disabled case.
-//
-
 import XCTest
 @testable import Calyx
 
 @MainActor
-final class AppDelegateApplyCalyxShellIntegrationTests: XCTestCase {
+final class AppDelegatePrepareCalyxShellIntegrationTests: XCTestCase {
 
-    private let settingsSuiteName = "com.calyx.tests.AppDelegateApplyCalyxShellIntegrationTests"
-    private var originalZdotdir: String?
-    private var originalXdgDataDirs: String?
+    private let settingsSuiteName = "com.calyx.tests.AppDelegatePrepareCalyxShellIntegrationTests"
+    private let trackedNames = ["ZDOTDIR", "CALYX_ZSH_ZDOTDIR", "XDG_DATA_DIRS"]
+    private var recordedSets: [String: String] = [:]
+    private var reportedErrors: [String] = []
 
     override func setUp() {
         super.setUp()
         CommandTrackingSettings._testUseSuite(named: settingsSuiteName)
-        originalZdotdir = ProcessInfo.processInfo.environment["ZDOTDIR"]
-        originalXdgDataDirs = ProcessInfo.processInfo.environment["XDG_DATA_DIRS"]
+        recordedSets = [:]
+        reportedErrors = []
+        LaunchEnvironment._setOverrideForTesting("ZDOTDIR", "/Users/alice/.config/zsh")
+        LaunchEnvironment._setOverrideForTesting("XDG_DATA_DIRS", "/opt/homebrew/share")
+        LaunchEnvironment._setterForTesting = { [unowned self] name, value in
+            self.recordedSets[name] = value
+        }
+        ShellIntegrationActivation._errorReporterForTesting = { [unowned self] message in
+            self.reportedErrors.append(message)
+        }
     }
 
     override func tearDown() {
+        ShellIntegrationActivation._errorReporterForTesting = nil
+        LaunchEnvironment._setterForTesting = nil
+        LaunchEnvironment._resetOverridesForTesting()
         CommandTrackingSettings._testTeardownSuite(named: settingsSuiteName)
-        if let originalZdotdir {
-            setenv("ZDOTDIR", originalZdotdir, 1)
-        } else {
-            unsetenv("ZDOTDIR")
-        }
-        if let originalXdgDataDirs {
-            setenv("XDG_DATA_DIRS", originalXdgDataDirs, 1)
-        } else {
-            unsetenv("XDG_DATA_DIRS")
-        }
         super.tearDown()
     }
 
-    private func currentZdotdir() -> String? {
-        getenv("ZDOTDIR").map { String(cString: $0) }
-    }
-
-    private func currentXdgDataDirs() -> String? {
-        getenv("XDG_DATA_DIRS").map { String(cString: $0) }
+    private func realTrackedEnv() -> [String: String] {
+        var snapshot: [String: String] = [:]
+        for name in trackedNames {
+            if let value = getenv(name).map({ String(cString: $0) }) { snapshot[name] = value }
+        }
+        return snapshot
     }
 
     private func makeTempDir() throws -> URL {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AppDelegateApplyCalyxShellIntegrationTests-\(UUID().uuidString)")
+            .appendingPathComponent("AppDelegatePrepareCalyxShellIntegrationTests-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try? FileManager.default.removeItem(at: url)
+        }
         return url
     }
 
-    func test_trackingEnabled_installsAndAppliesEnv_trackingDisabled_leavesBothUntouched() throws {
-        CommandTrackingSettings.trackingEnabled = true
-        let enabledRoot = try makeTempDir()
+    private func expectedRelay(for root: URL) -> [String: String] {
+        [
+            "ZDOTDIR": root.appendingPathComponent("zsh").path,
+            "CALYX_ZSH_ZDOTDIR": "/Users/alice/.config/zsh",
+            "XDG_DATA_DIRS": "/opt/homebrew/share:" + root.path,
+        ]
+    }
+
+    private func prepare(root: URL) {
         let appDelegate = AppDelegate()
-        appDelegate._shellIntegrationRootForTesting = enabledRoot
+        appDelegate._shellIntegrationRootForTesting = root
+        appDelegate.prepareCalyxShellIntegration()
+    }
 
-        appDelegate.applyCalyxShellIntegrationIfEnabled()
+    func test_trackingEnabled_installsSetsRelayAndCreatesMarker() throws {
+        CommandTrackingSettings.trackingEnabled = true
+        let root = try makeTempDir()
+        let realBefore = realTrackedEnv()
 
-        XCTAssertTrue(
-            ShellIntegrationInstaller.isInstalled(inDirectory: enabledRoot),
-            "when command tracking is enabled, the shell integration scripts must be installed into the seam root"
-        )
-        XCTAssertEqual(
-            currentZdotdir(), enabledRoot.appendingPathComponent("zsh").path,
-            "when command tracking is enabled, ZDOTDIR must be pointed at the installed root"
-        )
-        XCTAssertTrue(
-            currentXdgDataDirs()?.contains(enabledRoot.path) ?? false,
-            "when command tracking is enabled, XDG_DATA_DIRS must include the installed root"
-        )
+        prepare(root: root)
 
-        unsetenv("ZDOTDIR")
-        unsetenv("XDG_DATA_DIRS")
-        let disabledRoot = try makeTempDir()
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root))
+        XCTAssertEqual(recordedSets, expectedRelay(for: root))
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertEqual(realTrackedEnv(), realBefore, "launch must write through LaunchEnvironment.set only")
+    }
+
+    func test_trackingDisabled_stillInstallsAndSetsRelayButRemovesMarker() throws {
         CommandTrackingSettings.trackingEnabled = false
-        let secondAppDelegate = AppDelegate()
-        secondAppDelegate._shellIntegrationRootForTesting = disabledRoot
+        let root = try makeTempDir()
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: root)
 
-        secondAppDelegate.applyCalyxShellIntegrationIfEnabled()
+        prepare(root: root)
 
-        XCTAssertFalse(
-            ShellIntegrationInstaller.isInstalled(inDirectory: disabledRoot),
-            "when command tracking is disabled, nothing must be installed"
+        XCTAssertTrue(ShellIntegrationInstaller.isInstalled(inDirectory: root))
+        XCTAssertEqual(recordedSets, expectedRelay(for: root))
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+    }
+
+    func test_installFailure_setsNoVariablesAndReportsError() throws {
+        CommandTrackingSettings.trackingEnabled = true
+        let parent = try makeTempDir()
+        let root = parent.appendingPathComponent("not-a-directory")
+        try Data("x".utf8).write(to: root)
+
+        prepare(root: root)
+
+        XCTAssertEqual(recordedSets, [:])
+        XCTAssertTrue(
+            reportedErrors.contains { $0.localizedCaseInsensitiveContains("install") },
+            "the report must name the install failure, got \(reportedErrors)")
+    }
+
+    func test_markerCreationFailure_leavesTrackingOffAndReportsError() throws {
+        CommandTrackingSettings.trackingEnabled = true
+        let root = try makeTempDir()
+        _ = try ShellIntegrationInstaller.install(toDirectory: root)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555],
+            ofItemAtPath: ShellIntegrationInstaller.trackingMarkerPath(in: root).deletingLastPathComponent().path
         )
-        XCTAssertNil(
-            currentZdotdir(),
-            "when command tracking is disabled, ZDOTDIR must be left untouched"
-        )
-        XCTAssertNil(
-            currentXdgDataDirs(),
-            "when command tracking is disabled, XDG_DATA_DIRS must be left untouched"
-        )
+        addTeardownBlock {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755],
+                ofItemAtPath: ShellIntegrationInstaller.trackingMarkerPath(in: root).deletingLastPathComponent().path
+            )
+        }
+
+        prepare(root: root)
+
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: root))
+        XCTAssertTrue(
+            reportedErrors.contains { $0.contains("create") && $0.contains("marker") },
+            "the report must name the marker creation failure, got \(reportedErrors)")
     }
 }

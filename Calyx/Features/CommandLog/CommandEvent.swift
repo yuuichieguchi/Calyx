@@ -28,7 +28,7 @@ struct CommandEvent: Sendable {
     /// pane's foreground job was merely stopped (e.g. Ctrl-Z), not
     /// exited; distinct from `exitCode`, which some shells cannot
     /// repurpose to report the same thing (see
-    /// `ShellIntegrationInstaller.fishIntegrationBody`'s doc comment).
+    /// `ShellIntegrationInstaller.fishIntegrationBody(markerPath:)`'s doc comment).
     /// A JSON boolean decodes as itself; a numeric `0` or `1` decodes
     /// through Foundation's `NSNumber`-to-`Bool` bridge; any other type
     /// or number decodes as `false`. No shape fails the whole decode.

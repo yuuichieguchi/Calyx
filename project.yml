@@ -79,6 +79,10 @@ targets:
           cp -R "${PROJECT_DIR}/Resources/terminfo" "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/terminfo"
         name: Copy Ghostty Resources
       - script: |
+          set -e
+          ln -sfn "${EXECUTABLE_NAME}" "${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/ghostty"
+        name: Link ghostty CLI Entry
+      - script: |
           mkdir -p "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/bin"
           # rm before cp: same stale-code-signature-cache SIGKILL risk as the Bundle Session Daemon script below.
           rm -f "${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/bin/calyx"

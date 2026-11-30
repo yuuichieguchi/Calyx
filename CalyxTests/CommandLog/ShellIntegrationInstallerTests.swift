@@ -1,37 +1,9 @@
-//
-//  ShellIntegrationInstallerTests.swift
-//  CalyxTests
-//
-//  Covers the command-log shell integration installer. Pins
-//  ShellIntegrationInstaller's install/remove/isInstalled file-management
-//  contract (mirroring OpenCodePluginManagerTests' verified symlink-
-//  following behavior, NOT literal rejection) plus the actual runtime
-//  contract of the installed zsh scripts: real /bin/zsh processes, a
-//  stub curl shim on PATH logging its own invocation args, and a fixture
-//  agent-endpoint.json -- see AgentHookPipelineIntegrationTests' header
-//  for why this codebase prefers this kind of mock-less, real-process
-//  coverage for exactly this class of bug (a script that looks correct
-//  in isolation but was never actually reachable/correct end-to-end).
-//
-//  Script bodies (zshenvBody/calyxZshBody/fishIntegrationBody) are
-//  EMPTY-STRING STUBS this phase -- every test below that exercises real
-//  script behavior is therefore expected, and required, to fail: no
-//  lines ever land in the curl log, ZDOTDIR is never restored, no marker
-//  file is ever sourced. Each such test pairs its behavioral assertion
-//  with a precondition/non-empty guard that itself fails against the
-//  stub, so none of this passes vacuously.
-//
-
 import XCTest
 @testable import Calyx
 
 final class ShellIntegrationInstallerTests: XCTestCase {
 
-    // MARK: - Properties
-
     private var tempDir: URL!
-
-    // MARK: - Lifecycle
 
     override func setUp() {
         super.setUp()
@@ -48,7 +20,9 @@ final class ShellIntegrationInstallerTests: XCTestCase {
 
     private var installRoot: URL { tempDir.appendingPathComponent("shell-integration") }
 
-    // MARK: - install / remove / isInstalled basics
+    private var fishBodyWithTestMarker: String {
+        ShellIntegrationInstaller.fishIntegrationBody(markerPath: ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path)
+    }
 
     func test_install_writesThreeFilesWithExactBodiesAt0644() throws {
         _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
@@ -56,7 +30,7 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         let paths: [(URL, String)] = [
             (ShellIntegrationInstaller.zshenvPath(in: installRoot), ShellIntegrationInstaller.zshenvBody),
             (ShellIntegrationInstaller.calyxZshPath(in: installRoot), ShellIntegrationInstaller.calyxZshBody),
-            (ShellIntegrationInstaller.fishIntegrationPath(in: installRoot), ShellIntegrationInstaller.fishIntegrationBody),
+            (ShellIntegrationInstaller.fishIntegrationPath(in: installRoot), ShellIntegrationInstaller.fishIntegrationBody(markerPath: ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path)),
         ]
 
         for (path, expectedBody) in paths {
@@ -83,15 +57,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
                        "reinstalling must overwrite with the same fixed body, not append or duplicate")
     }
 
-    /// Calyx owns these three files outright (they are never partially
-    /// user-authored, unlike a dotfile Calyx only injects an entry into),
-    /// so `ConfigFileUtils.withExclusiveConfig` is called with
-    /// `restoreModeOnNoWrite: true` -- a reinstall whose bytes end up
-    /// identical to what's already on disk must still repair a mode that
-    /// drifted behind Calyx's back (a plain `chmod`, or a backup/restore
-    /// tool that recreated the file), since a reinstall is the only
-    /// repair path available to the user for a drifted mode on a
-    /// Calyx-owned file.
     func test_install_reinstallWithIdenticalContent_restoresDriftedMode() throws {
         _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
 
@@ -112,14 +77,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
 
     func test_install_returnsTheRootDirectory() throws {
         let returned = try ShellIntegrationInstaller.install(toDirectory: installRoot)
-        // Compares `.path` rather than the `URL` values directly:
-        // `URL.appendingPathComponent` (no explicit `isDirectory:` hint)
-        // probes the filesystem to decide `hasDirectoryPath`, so a fresh
-        // `installRoot` access AFTER `install()` created the directory
-        // tree is not `Equatable`-equal to the very URL passed in as
-        // `install`'s own argument (constructed before the directory
-        // existed) -- `.path` sidesteps that representational quirk
-        // entirely.
         XCTAssertEqual(
             returned.path, installRoot.path,
             "install must return the root directory unchanged, so callers can chain straight into " +
@@ -145,10 +102,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     func test_remove_deletesAllThreeInstalledFiles() throws {
         _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
 
-        // Precondition: install must have actually created the files --
-        // guards against remove()'s own assertions below passing
-        // vacuously (files that were never created can't meaningfully be
-        // asserted "gone after remove").
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: ShellIntegrationInstaller.zshenvPath(in: installRoot).path),
             "precondition: install must create zsh/.zshenv"
@@ -165,17 +118,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
                            "\(path.lastPathComponent) must be deleted by remove()")
         }
     }
-
-    // MARK: - Symlink handling
-    //
-    // OpenCodePluginManagerTests' actual, verified contract:
-    // install() FOLLOWS a symlink at the destination path and overwrites
-    // the real target, leaving the symlink itself intact -- NOT
-    // rejection. ConfigFileUtils.resolveConfigPath is the shared
-    // primitive every config/script installer in this codebase uses for
-    // this, so ShellIntegrationInstaller follows the same real
-    // precedent rather than the plan's shorthand "symlink rejected"
-    // phrasing.
 
     func test_install_symlinkAtZshenvDestination_followsAndOverwritesRealFileKeepingLinkIntact() throws {
         let zshDir = installRoot.appendingPathComponent("zsh")
@@ -213,15 +155,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
                        "the symlink itself must survive remove() (now dangling)")
     }
 
-    // MARK: - zsh -n / fish -n syntax checks
-    //
-    // An empty-string stub body is TRIVIALLY valid syntax for both zsh
-    // and fish (zero statements), so each syntax check below is paired
-    // with a non-empty guard that itself fails against the stub --
-    // otherwise this whole section would pass vacuously against an
-    // empty stub forever, even if a later regression reintroduced
-    // a syntax error.
-
     private func syntaxCheckExitCode(interpreter: String, body: String) throws -> Int32 {
         let scriptFile = tempDir.appendingPathComponent("syntax-check-\(UUID().uuidString)")
         try body.write(to: scriptFile, atomically: true, encoding: .utf8)
@@ -254,14 +187,14 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_fishIntegrationBody_isNonEmptyAndPassesFishSyntaxCheck() throws {
-        XCTAssertFalse(ShellIntegrationInstaller.fishIntegrationBody.isEmpty,
+        XCTAssertFalse(fishBodyWithTestMarker.isEmpty,
                        "fishIntegrationBody must contain the real fish integration")
 
         guard let fishPath = try locateExecutable(named: "fish") else {
             throw XCTSkip("fish is not installed on this host")
         }
 
-        let exitCode = try syntaxCheckExitCode(interpreter: fishPath, body: ShellIntegrationInstaller.fishIntegrationBody)
+        let exitCode = try syntaxCheckExitCode(interpreter: fishPath, body: fishBodyWithTestMarker)
         XCTAssertEqual(exitCode, 0, "fishIntegrationBody must be syntactically valid fish (`fish -n`)")
     }
 
@@ -277,7 +210,7 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_fishIntegrationBody_readsEndpointPathFromCalyxEndpointFileWithLiteralFallback() {
-        let body = ShellIntegrationInstaller.fishIntegrationBody
+        let body = fishBodyWithTestMarker
         XCTAssertTrue(body.contains("set -l endpoint_file \"$CALYX_ENDPOINT_FILE\""),
                      "fishIntegrationBody must first try CALYX_ENDPOINT_FILE (injected by " +
                      "GhosttySurfaceController); fish has no ${VAR:-default}, so it needs its own " +
@@ -291,16 +224,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         )
     }
 
-    /// `/usr/bin/which <name>`, matching SystemCommandRunner.locate's own
-    /// mechanism for finding an optionally-installed tool -- except PATH
-    /// is widened first with `/opt/homebrew/bin` and `/usr/local/bin`
-    /// ahead of the inherited PATH (same ordering
-    /// `SystemCommandRunner.augmentedPATH()` uses for its own safety-net
-    /// entries), since Xcode runs the XCTest host with a sanitized
-    /// `/usr/bin:/bin:/usr/sbin:/sbin` that omits both, making a
-    /// Homebrew- or /usr/local-installed `fish` invisible to a plain
-    /// `which` otherwise. Every other inherited environment variable
-    /// passes through unchanged; only PATH is overridden.
     private func locateExecutable(named name: String) throws -> String? {
         let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let widenedPath = (["/opt/homebrew/bin", "/usr/local/bin"] + inheritedPath.split(separator: ":").map(String.init))
@@ -324,22 +247,8 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         return (path?.isEmpty ?? true) ? nil : path
     }
 
-    // MARK: - Real zsh process behavior (the decisive test)
-    //
-    // Mock-less, end-to-end coverage of the installed zsh integration:
-    // installs the real (currently-empty-stub) scripts, points a real
-    // /bin/zsh -i at them, and observes a stub curl shim's own logged
-    // invocation args -- same rationale as AgentHookPipelineIntegrationTests'
-    // header (layered unit coverage elsewhere cannot catch "the script
-    // was never actually reachable/correct end-to-end").
-
     private var curlLogPath: URL { tempDir.appendingPathComponent("curl.log") }
 
-    /// Installs a stub `curl` at `<tempDir>/bin/curl` that appends its
-    /// own argv (space-joined) as one line per invocation to
-    /// `curlLogPath`, then exits 0. Returns the directory to prepend to
-    /// PATH so shell command lookup finds this stub ahead of the real
-    /// curl.
     private func installStubCurl() throws -> URL {
         let binDir = tempDir.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
@@ -354,28 +263,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         return binDir
     }
 
-    /// Runs an interactive `/bin/zsh -i`, feeding `command` over STDIN
-    /// (then closing it, so EOF cleanly ends the session) rather than
-    /// via `-c`, with `ZDOTDIR` pointing at the installed integration,
-    /// the stub curl shim prepended to PATH, and `agent-endpoint.json`
-    /// written under a fresh temp HOME. `extraEnv` merges in on top
-    /// (e.g. CALYX_SURFACE_ID).
-    ///
-    /// MUST feed the command over stdin, not `-c`: verified empirically
-    /// (`man zsh`'s own INVOCATION section confirms this too -- `-c`
-    /// takes its argument "rather than reading commands from a script or
-    /// standard input") that zsh's `preexec`/`precmd` hooks are NEVER
-    /// invoked for a `-c` string, regardless of `-i` -- they're wired to
-    /// the interactive read-eval-print loop that only `-c`'s alternative
-    /// (reading from stdin) drives. A `-c`-based harness would make
-    /// every "real zsh process" test below pass or fail for the wrong
-    /// reason (zero curl invocations ever, independent of whether
-    /// calyx.zsh is correct) rather than actually exercising the hooks.
-    /// Every existing call site already appends a trailing `"; exit"` --
-    /// stripped here and replaced with a plain EOF (closing stdin),
-    /// since an explicit `exit` typed as its own interactive line would
-    /// itself fire `preexec` (posting a spurious extra start event for
-    /// the literal command `exit`).
     @discardableResult
     private func runInteractiveZsh(command: String, extraEnv: [String: String]) throws -> Int32 {
         let stubBinDir = try installStubCurl()
@@ -406,12 +293,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         return process.terminationStatus
     }
 
-    /// Strips a trailing `"; exit"` suffix (or a bare `"exit"`) from
-    /// `command`, since terminating via EOF (closing stdin) replaces the
-    /// need for an explicit interactively-typed `exit` -- see
-    /// `runInteractiveZsh`'s own doc comment for why typing `exit` as
-    /// its own line would itself fire `preexec`. Returns an empty string
-    /// (no stdin content at all, immediate EOF) for a bare `"exit"`.
     private func stdinScript(forCommand command: String) -> String {
         let exitSuffix = "; exit"
         if command == "exit" {
@@ -423,9 +304,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         return command + "\n"
     }
 
-    /// Polls `curlLogPath` for up to `timeout` seconds, since the real
-    /// integration backgrounds+disowns its curl call (`&!`) -- the log
-    /// write can land after the zsh process itself has already exited.
     private func waitForCurlLogLines(minCount: Int, timeout: TimeInterval = 2.0) async -> [String] {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -453,7 +331,7 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_realZshSession_singleCommand_postsMatchingStartAndEndEvents() async throws {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         let fixturePort = Int.random(in: 49_152...65_000)
         let fixtureToken = "shell-integration-test-token"
         try writeFixtureEndpoint(port: fixturePort, token: fixtureToken)
@@ -505,12 +383,7 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_realZshSession_nonZeroExitCommand_postsMatchingExitCode() async throws {
-        // The decisive test above only ever exercises
-        // `true` (exit 0) -- a hook that hardcoded/ignored the real exit
-        // code would pass it just as well. `(exit 3)` (a subshell that
-        // exits with a specific non-zero code) proves the pipeline
-        // actually threads the real `$?` through end-to-end.
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
         let surfaceID = UUID()
 
@@ -525,25 +398,12 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_realZshSession_emptyInteraction_postsNothing() async throws {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
         let sanitySurfaceID = UUID()
 
-        // Precondition: the same integration DOES post for a real
-        // command, proving the assertion below is caused specifically by
-        // the empty interaction and not some other pipeline failure.
-        // Drains for BOTH events (start + end) before removing the log --
-        // draining only the first (start) risks the backgrounded+disowned
-        // end POST for THIS sanity command landing after the log is
-        // deleted and the real (empty-interaction) scenario below has
-        // already started polling, corrupting that scenario's own "must
-        // post nothing" assertion with a stray leftover line.
         try runInteractiveZsh(command: "true; exit", extraEnv: ["CALYX_SURFACE_ID": sanitySurfaceID.uuidString])
         let sanityLines = await waitForCurlLogLines(minCount: 2)
-        // guard, not just an assertion: when the sanity precondition
-        // fails, the curl log file was never created, so continuing on to
-        // remove it below would throw a second, unrelated "no such file"
-        // failure that obscures this one.
         guard sanityLines.count >= 2 else {
             XCTFail("precondition: a real command must post both a start and an end event")
             return
@@ -560,12 +420,10 @@ final class ShellIntegrationInstallerTests: XCTestCase {
     }
 
     func test_realZshSession_surfaceAndSessionIDBothUnset_postsNothing() async throws {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
         let sanitySurfaceID = UUID()
 
-        // Same sanity-precondition shape (and same minCount: 2 drain
-        // rationale) as the empty-interaction test above.
         try runInteractiveZsh(command: "true; exit", extraEnv: ["CALYX_SURFACE_ID": sanitySurfaceID.uuidString])
         let sanityLines = await waitForCurlLogLines(minCount: 2)
         guard sanityLines.count >= 2 else {
@@ -583,10 +441,8 @@ final class ShellIntegrationInstallerTests: XCTestCase {
                      "the hooks must never post -- found \(lines.count)")
     }
 
-    // MARK: - ZDOTDIR chain restoration
-
     func test_realZshSession_restoresOriginalZdotdirAndSourcesItsZshenv() async throws {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
 
         let userZdotdir = tempDir.appendingPathComponent("user-zdotdir")
         try FileManager.default.createDirectory(at: userZdotdir, withIntermediateDirectories: true)
@@ -617,45 +473,11 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         )
     }
 
-    // MARK: - Real fish process behavior (direct event-emission harness)
-    //
-    // fish's own fish_preexec/fish_postexec events normally fire only
-    // during real interactive command execution, which needs a pty --
-    // unavailable in this sandbox (verified: `script`, Python's pty
-    // module, and piping a command over stdin to `fish -i` all failed to
-    // trigger them). `emit <event> <args...>` is fish's own mechanism for
-    // firing any --on-event handler directly and synchronously (verified
-    // against a scratch handler outside this file) -- this drives
-    // _calyx_preexec exactly as fish's own event system would for a real
-    // command, without needing a pty. `fish -i -c '...'` (the interactive
-    // flag combined with -c) makes `status --is-interactive` report true
-    // (verified empirically), so fishIntegrationBody's own top-line guard
-    // doesn't early-return before the event handlers are even defined.
-    //
-    // A multi-line $argv[1] (a real multi-line command,
-    // e.g. pasted or continued with a backslash) broke the whitespace-
-    // only guard -- `test -n (string trim -- "$argv[1]")` splits a
-    // multi-line command-substitution result across several `test`
-    // arguments, which fish's `test` rejects with "unexpected argument",
-    // printed straight to the user's terminal, with `_calyx_cmd_active`
-    // left unset because the rejected `test` call made `or return 0`
-    // fire regardless. Fixed by capturing the trimmed value into a
-    // variable first, then testing that variable.
-
-    /// Installs the real fish integration script and sources it directly
-    /// (no XDG_DATA_DIRS/vendor_conf.d auto-discovery needed for this
-    /// harness -- see this section's own header), then emits
-    /// fish_preexec with `command` as $argv[1] and echoes
-    /// `_calyx_cmd_active`'s resulting value. The internal `sleep 1`
-    /// before the fish process itself exits is required, not cosmetic:
-    /// verified empirically that a backgrounded+disowned curl call
-    /// launched from inside a `fish -i -c` process does not reliably
-    /// finish writing before the parent process exits without it.
     @discardableResult
     private func runFishDirectPreexec(
         fishPath: String, command: String, extraEnv: [String: String]
     ) throws -> (stdout: String, stderr: String) {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         let stubBinDir = try installStubCurl()
         let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/local/bin"
         let fishIntegrationFile = ShellIntegrationInstaller.fishIntegrationPath(in: installRoot)
@@ -743,47 +565,8 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         XCTAssertTrue(lines.isEmpty, "a whitespace-only $argv[1] must never post an event -- found \(lines)")
     }
 
-    // MARK: - fish postexec: stopped-job detection posts a separate suspended flag
-    //
-    // fish's own $status inside fish_postexec keeps the PREVIOUS real
-    // command's value across a Ctrl-Z suspend (measured on a real pty,
-    // /opt/homebrew/bin/fish -i --no-config: a fresh shell reports 0, a
-    // shell with a prior failure reports that prior code) -- unlike
-    // zsh, whose native $? already becomes 128 + signal after a
-    // suspend, which AgentRegistry.handlePaneCommandFinished recognizes
-    // directly as a stop-signal exit_code. That method also accepts an
-    // explicit suspended flag as its other route to the same exclusion,
-    // and that is the route fish uses: since $status never reflects a
-    // suspend on its own, _calyx_postexec must detect a stopped job
-    // itself and add that flag, leaving exit_code to keep carrying
-    // fish's real $status unmodified -- otherwise a suspended pane
-    // settles to .done and its still-pending approval request expires
-    // out from under the agent.
-    //
-    // fish has no `jobs --stopped` filter, but `jobs` prints a State
-    // column (`running` / `stopped`) and omits its header inside a
-    // command substitution -- verified directly against the installed
-    // fish binary. A background job SIGSTOP'd with no controlling
-    // terminal still shows up as `stopped` in that output (job
-    // bookkeeping is fish's own, not terminal-driven; only the
-    // interactive keypress that would SEND SIGTSTP needs a pty, not the
-    // resulting process state), so the execution tests below drive this
-    // with a real backgrounded-then-SIGSTOP'd `sleep`, no pty required
-    // -- reusing this file's own established pty-free `emit` technique
-    // for firing fish_preexec/fish_postexec.
-
-    /// Extracts the body of `function _calyx_postexec --on-event
-    /// fish_postexec ... end` from `fishIntegrationBody`. Anchored on
-    /// the exact signature line, capturing non-greedily up to the next
-    /// bare `end` line -- safe because `_calyx_postexec` is the last
-    /// construct in the body and its own statements contain no nested
-    /// `if`/`for` block, so no nested `end` could be mistaken for its
-    /// own closing line. Matches against the string's own runtime
-    /// value, where Swift's multi-line-literal indentation stripping
-    /// has already put `function`/`end` at column 0 -- not the 4-space
-    /// indentation the same text has inside this source file.
     private func fishPostexecFunctionBody() throws -> String {
-        let body = ShellIntegrationInstaller.fishIntegrationBody
+        let body = fishBodyWithTestMarker
         let pattern = #"function _calyx_postexec --on-event fish_postexec\n(.*?)\nend"#
         let regex = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
         let range = NSRange(body.startIndex..., in: body)
@@ -795,11 +578,6 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         return String(body[bodyRange])
     }
 
-    /// Extracts the body of `_calyx_precmd() { ... }` from
-    /// `calyxZshBody`, the zsh counterpart to
-    /// `fishPostexecFunctionBody()` above -- same non-greedy, anchored
-    /// extraction, safe for the same reason (no nested `{`/`}` inside
-    /// `_calyx_precmd`'s own statements).
     private func zshPrecmdFunctionBody() throws -> String {
         let body = ShellIntegrationInstaller.calyxZshBody
         let pattern = #"_calyx_precmd\(\) \{\n(.*?)\n\}"#
@@ -859,27 +637,11 @@ final class ShellIntegrationInstallerTests: XCTestCase {
         )
     }
 
-    // MARK: - fish postexec: real stopped-job classification (no pty)
-
-    /// Sources the real fishIntegrationBody, fires fish_preexec (so
-    /// _calyx_cmd_active/_calyx_cmd_id are set exactly as a real
-    /// command would leave them), backgrounds a long-lived `sleep` --
-    /// SIGSTOP'd first when `stopJob` is true -- then fires
-    /// fish_postexec, mirroring `runFishDirectPreexec`'s own `emit`-
-    /// based technique. `emit` resets $status to 0 for the handler it
-    /// invokes (verified directly: a deliberate `false` immediately
-    /// before `emit` still reads $status as 0 inside the handler), so
-    /// both scenarios below post exit_code 0 -- the discriminator
-    /// between them is the separate suspended flag, present only when
-    /// `stopJob` is true, never the exit code itself. The trailing
-    /// `sleep 1` and final `kill -9` mirror `runFishDirectPreexec`'s own
-    /// rationale and cleanup; SIGKILL was verified to terminate a
-    /// SIGSTOP'd process immediately, without needing SIGCONT first.
     @discardableResult
     private func runFishPostexecWithBackgroundJob(
         fishPath: String, stopJob: Bool, extraEnv: [String: String]
     ) throws -> (stdout: String, stderr: String) {
-        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try installWithTrackingOn()
         let stubBinDir = try installStubCurl()
         let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/local/bin"
         let fishIntegrationFile = ShellIntegrationInstaller.fishIntegrationPath(in: installRoot)
@@ -986,5 +748,413 @@ final class ShellIntegrationInstallerTests: XCTestCase {
             "the suspended flag must be omitted entirely when nothing is stopped, not merely false -- only " +
             "jobs' own `stopped` State should ever add it"
         )
+    }
+
+    private func installWithTrackingOn() throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: installRoot)
+    }
+
+    func test_trackingMarker_createThenRemove_togglesPresence() throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        XCTAssertFalse(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: installRoot), "install alone must not turn tracking on")
+
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: installRoot)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path))
+        XCTAssertTrue(ShellIntegrationInstaller.isTrackingMarkerPresent(inDirectory: installRoot))
+
+        try ShellIntegrationInstaller.removeTrackingMarker(inDirectory: installRoot)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path))
+        try ShellIntegrationInstaller.removeTrackingMarker(inDirectory: installRoot)
+    }
+
+    func test_trackingMarkerPath_isInsideTheInstallDirectory() {
+        XCTAssertTrue(ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path.hasPrefix(installRoot.path + "/"))
+    }
+
+    func test_installedFishScript_containsAbsoluteMarkerPathForItsInstallDirectory() throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        let fishScript = try String(contentsOf: ShellIntegrationInstaller.fishIntegrationPath(in: installRoot), encoding: .utf8)
+        let markerPath = ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path
+
+        XCTAssertTrue(markerPath.hasPrefix("/"))
+        XCTAssertTrue(fishScript.contains(markerPath), "the installed fish script must embed \(markerPath)")
+    }
+
+    private func assertFishBody(markerPath: String, checksMarkerWith expectedCheck: String, file: StaticString = #filePath, line: UInt = #line) {
+        let body = Data(ShellIntegrationInstaller.fishIntegrationBody(markerPath: markerPath).utf8)
+        XCTAssertNotNil(body.range(of: Data(expectedCheck.utf8)),
+                        "fish body for \(markerPath.debugDescription) must contain \(expectedCheck.debugDescription) scalar for scalar",
+                        file: file, line: line)
+    }
+
+    func test_fishIntegrationBody_quotesMarkerPathPerScalar_requiredResult() {
+        assertFishBody(markerPath: "'\u{301}", checksMarkerWith: "test -e '\\'\u{301}'")
+    }
+
+    func test_fishIntegrationBody_quotesBackslashAndQuoteWhateverScalarFollows() {
+        assertFishBody(markerPath: "\\\u{301}", checksMarkerWith: "test -e '\\\\\u{301}'")
+        assertFishBody(markerPath: "/a/it'\u{20DD}s\\\u{FE0F}x'\u{200D}", checksMarkerWith: "test -e '/a/it\\'\u{20DD}s\\\\\u{FE0F}x\\'\u{200D}'")
+        assertFishBody(markerPath: "/plain/it's\\x", checksMarkerWith: "test -e '/plain/it\\'s\\\\x'")
+    }
+
+    private func runFishDefinesCalyxPost(fishPath: String, bodyFile: URL) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: fishPath)
+        process.arguments = ["--no-config", "-i", "-c", "source '\(bodyFile.path)'; and functions -q _calyx_post; and echo defined; or echo undefined"]
+        process.environment = [
+            "HOME": tempDir.path,
+            "XDG_CONFIG_HOME": tempDir.appendingPathComponent(".config").path,
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "en_US.UTF-8",
+            "CALYX_SURFACE_ID": UUID().uuidString,
+        ]
+        let stdout = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func test_realFish_markerInDirectoryWithQuoteAndBackslashBeforeCombiningMarks_gatesEachHookCall() async throws {
+        guard let fishPath = try locateExecutable(named: "fish") else {
+            throw XCTSkip("fish is not installed on this host")
+        }
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let markerDir = tempDir.appendingPathComponent("it'\u{301}s \\\u{301}dir")
+        try FileManager.default.createDirectory(at: markerDir, withIntermediateDirectories: true)
+        let marker = markerDir.appendingPathComponent("command-tracking-enabled")
+        let bodyFile = tempDir.appendingPathComponent("calyx-marker-quoting.fish")
+        try ShellIntegrationInstaller.fishIntegrationBody(markerPath: marker.path).write(to: bodyFile, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try syntaxCheckExitCode(interpreter: fishPath, body: String(contentsOf: bodyFile, encoding: .utf8)), 0,
+                       "fish -n must accept the body whose marker path is \(marker.path.debugDescription)")
+
+        try runFishHooks(fishPath: fishPath, bodyFile: bodyFile, extraEnv: ["CALYX_TEST_MARKER": marker.path], script: """
+        emit fish_preexec "echo calyx-off-1"
+        emit fish_postexec "echo calyx-off-1"
+        touch "$CALYX_TEST_MARKER"
+        emit fish_preexec "echo calyx-on-1"
+        emit fish_postexec "echo calyx-on-1"
+        rm -f "$CALYX_TEST_MARKER"
+        emit fish_preexec "echo calyx-off-2"
+        emit fish_postexec "echo calyx-off-2"
+        """)
+
+        let events = trackedEvents(await waitForCurlLogLines(minCount: 2, timeout: 1.0))
+        XCTAssertEqual(events.startedCommands, ["echo calyx-on-1"],
+                       "only the command run while the quoted marker path existed may post -- got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-1"), 1, "got \(events)")
+    }
+
+    private struct TrackedEvents: CustomStringConvertible {
+        var starts: [(command: String, cmdID: String)] = []
+        var endCmdIDs: [String] = []
+
+        var startedCommands: [String] { starts.map(\.command).filter { $0.hasPrefix("echo calyx-") } }
+
+        func endCount(forCommand command: String) -> Int {
+            let ids = Set(starts.filter { $0.command == command }.map(\.cmdID))
+            return endCmdIDs.filter { ids.contains($0) }.count
+        }
+
+        func cmdIDs(forCommandPrefix prefix: String) -> [String] {
+            starts.filter { $0.command.hasPrefix(prefix) }.map(\.cmdID)
+        }
+
+        var description: String { "starts \(starts.map(\.command)), ends \(endCmdIDs)" }
+    }
+
+    private func trackedEvents(_ lines: [String]) -> TrackedEvents {
+        var events = TrackedEvents()
+        for line in lines {
+            guard let body = jsonBody(fromCurlLogLine: line), let cmdID = body["cmd_id"] as? String else { continue }
+            switch body["phase"] as? String {
+            case "start":
+                let command = (body["command_b64"] as? String)
+                    .flatMap { Data(base64Encoded: $0) }
+                    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+                events.starts.append((command, cmdID))
+            case "end":
+                events.endCmdIDs.append(cmdID)
+            default:
+                continue
+            }
+        }
+        return events
+    }
+
+    @discardableResult
+    private func runFishHooks(fishPath: String, bodyFile: URL, extraEnv: [String: String] = [:], script: String) throws -> Int32 {
+        let stubBinDir = try installStubCurl()
+        let scriptFile = tempDir.appendingPathComponent("hooks-\(UUID().uuidString).fish")
+        try ("source \"$CALYX_TEST_BODY\"\n" + script + "\n").write(to: scriptFile, atomically: true, encoding: .utf8)
+        let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: fishPath)
+        process.arguments = ["--no-config", "-i", "-c", "source \"$CALYX_TEST_SCRIPT\""]
+        var env: [String: String] = [
+            "HOME": tempDir.path,
+            "XDG_CONFIG_HOME": tempDir.appendingPathComponent(".config").path,
+            "PATH": "\(stubBinDir.path):\(inheritedPath)",
+            "LC_ALL": "en_US.UTF-8",
+            "CALYX_SURFACE_ID": UUID().uuidString,
+            "CALYX_TEST_BODY": bodyFile.path,
+            "CALYX_TEST_SCRIPT": scriptFile.path,
+        ]
+        for (key, value) in extraEnv { env[key] = value }
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    func test_realFishSession_markerToggledMidCommand_endFollowsItsStart_nextCommandFollowsTheMarker() async throws {
+        guard let fishPath = try locateExecutable(named: "fish") else {
+            throw XCTSkip("fish is not installed on this host")
+        }
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let marker = ShellIntegrationInstaller.trackingMarkerPath(in: installRoot)
+
+        try runFishHooks(
+            fishPath: fishPath,
+            bodyFile: ShellIntegrationInstaller.fishIntegrationPath(in: installRoot),
+            extraEnv: ["CALYX_TEST_MARKER": marker.path],
+            script: """
+            emit fish_preexec "echo calyx-off-1"
+            emit fish_postexec "echo calyx-off-1"
+            touch "$CALYX_TEST_MARKER"
+            emit fish_preexec "echo calyx-on-1"
+            emit fish_postexec "echo calyx-on-1"
+            emit fish_preexec "echo calyx-on-2"
+            rm -f "$CALYX_TEST_MARKER"
+            emit fish_postexec "echo calyx-on-2"
+            emit fish_preexec "echo calyx-off-2"
+            emit fish_postexec "echo calyx-off-2"
+            emit fish_preexec "echo calyx-off-3"
+            touch "$CALYX_TEST_MARKER"
+            emit fish_postexec "echo calyx-off-3"
+            emit fish_preexec "echo calyx-on-3"
+            emit fish_postexec "echo calyx-on-3"
+            """)
+
+        let events = trackedEvents(await waitForCurlLogLines(minCount: 6, timeout: 1.0))
+        XCTAssertEqual(events.startedCommands, ["echo calyx-on-1", "echo calyx-on-2", "echo calyx-on-3"], "got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-1"), 1, "got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-2"), 1,
+                       "a command whose start was posted must post its end even if the marker vanished meanwhile -- got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-3"), 1, "got \(events)")
+        XCTAssertEqual(events.endCmdIDs.count, 3,
+                       "a command whose start was not posted must post no end, even if the marker appeared meanwhile -- got \(events)")
+    }
+
+    func test_realZshSession_staleStartPostedRecord_markerAbsent_postsNoEnd() async throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+
+        try runInteractiveZsh(
+            command: """
+            _calyx_test_mark_started() { 'builtin' 'typeset' '-g' '_calyx_cmd_active=1' }; precmd_functions+=(_calyx_test_mark_started)
+            echo calyx-off-1
+            """,
+            extraEnv: ["CALYX_SURFACE_ID": UUID().uuidString]
+        )
+
+        let lines = await waitForCurlLogLines(minCount: 1, timeout: 1.0)
+        let events = trackedEvents(lines)
+        XCTAssertEqual(events.endCmdIDs, [],
+                       "the start hook must clear the start-posted record before its marker check -- got \(events)")
+        XCTAssertEqual(lines, [])
+    }
+
+    private func runFishWithStaleStartPostedRecord(commandLine: String, markerPresent: Bool) async throws -> TrackedEvents {
+        guard let fishPath = try locateExecutable(named: "fish") else {
+            throw XCTSkip("fish is not installed on this host")
+        }
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        if markerPresent {
+            try ShellIntegrationInstaller.createTrackingMarker(inDirectory: installRoot)
+        }
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+
+        try runFishHooks(
+            fishPath: fishPath,
+            bodyFile: ShellIntegrationInstaller.fishIntegrationPath(in: installRoot),
+            extraEnv: ["CALYX_TEST_COMMAND_LINE": commandLine],
+            script: """
+            set -g _calyx_cmd_active 1
+            emit fish_preexec "$CALYX_TEST_COMMAND_LINE"
+            emit fish_postexec "$CALYX_TEST_COMMAND_LINE"
+            """)
+
+        return trackedEvents(await waitForCurlLogLines(minCount: 1, timeout: 1.0))
+    }
+
+    func test_realFishSession_staleStartPostedRecord_markerAbsent_postsNoEnd() async throws {
+        let events = try await runFishWithStaleStartPostedRecord(commandLine: "echo calyx-off-1", markerPresent: false)
+        XCTAssertEqual(events.starts.count, 0, "got \(events)")
+        XCTAssertEqual(events.endCmdIDs, [],
+                       "the start hook must clear the start-posted record before its marker check -- got \(events)")
+    }
+
+    func test_realFishSession_staleStartPostedRecord_whitespaceOnlyLine_markerAbsent_postsNoEnd() async throws {
+        let events = try await runFishWithStaleStartPostedRecord(commandLine: "   ", markerPresent: false)
+        XCTAssertEqual(events.starts.count, 0, "got \(events)")
+        XCTAssertEqual(events.endCmdIDs, [],
+                       "the start hook must clear the start-posted record before its whitespace guard -- got \(events)")
+    }
+
+    func test_realFishSession_staleStartPostedRecord_whitespaceOnlyLine_markerPresent_postsNoEnd() async throws {
+        let events = try await runFishWithStaleStartPostedRecord(commandLine: "   ", markerPresent: true)
+        XCTAssertEqual(events.starts.count, 0, "got \(events)")
+        XCTAssertEqual(events.endCmdIDs, [],
+                       "the start hook must clear the start-posted record before its whitespace guard -- got \(events)")
+    }
+
+    func test_realZshSession_markerAbsentAtShellStart_thenCreated_postsFromThatCommandOn() async throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let marker = ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path
+
+        try runInteractiveZsh(
+            command: """
+            echo calyx-off-1
+            touch '\(marker)'
+            echo calyx-on-1
+            rm -f '\(marker)'
+            echo calyx-off-2
+            """,
+            extraEnv: ["CALYX_SURFACE_ID": UUID().uuidString]
+        )
+
+        let events = trackedEvents(await waitForCurlLogLines(minCount: 2, timeout: 1.0))
+        XCTAssertEqual(events.startedCommands, ["echo calyx-on-1"],
+                       "hooks must be registered without the marker and post only while it exists -- got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-1"), 1, "got \(events)")
+        let startIDs = Set(events.starts.map(\.cmdID))
+        XCTAssertTrue(events.endCmdIDs.allSatisfy { startIDs.contains($0) },
+                      "the command that created the marker had no posted start, so it must post no end -- got \(events)")
+        XCTAssertEqual(events.endCmdIDs.count, events.starts.count,
+                       "every posted start gets exactly one end -- got \(events)")
+    }
+
+    func test_realZshSession_markerRemovedBetweenCommands_endsTheStartedCommand_thenStopsPosting() async throws {
+        try installWithTrackingOn()
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let marker = ShellIntegrationInstaller.trackingMarkerPath(in: installRoot).path
+
+        try runInteractiveZsh(
+            command: """
+            echo calyx-on-1
+            rm -f '\(marker)'
+            echo calyx-off-1
+            touch '\(marker)'
+            echo calyx-on-2
+            """,
+            extraEnv: ["CALYX_SURFACE_ID": UUID().uuidString]
+        )
+
+        let events = trackedEvents(await waitForCurlLogLines(minCount: 6, timeout: 1.0))
+        XCTAssertEqual(events.startedCommands, ["echo calyx-on-1", "echo calyx-on-2"], "got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-1"), 1, "got \(events)")
+        XCTAssertEqual(events.endCount(forCommand: "echo calyx-on-2"), 1, "got \(events)")
+        let removalIDs = events.cmdIDs(forCommandPrefix: "rm -f ")
+        XCTAssertEqual(removalIDs.count, 1, "the marker existed when the removal command started -- got \(events)")
+        XCTAssertEqual(events.endCmdIDs.filter { removalIDs.contains($0) }.count, 1,
+                       "the removal command's start was posted, so its end must be posted although the marker is gone -- got \(events)")
+    }
+
+    private func writeUserZshenv(logging markerLog: URL) throws -> URL {
+        let userZdotdir = tempDir.appendingPathComponent("user-zdotdir")
+        try FileManager.default.createDirectory(at: userZdotdir, withIntermediateDirectories: true)
+        try "echo USER_ZSHENV_SOURCED >> \"\(markerLog.path)\"\n"
+            .write(to: userZdotdir.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
+        return userZdotdir
+    }
+
+    func test_realZshSession_markerAbsent_stillRegistersHooks_sourcesUserZshenv_andPostsNothing() async throws {
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let userLog = tempDir.appendingPathComponent("user-zshenv.log")
+        let hooksLog = tempDir.appendingPathComponent("hooks.log")
+        let userZdotdir = try writeUserZshenv(logging: userLog)
+
+        try runInteractiveZsh(
+            command: "echo \"[${preexec_functions[*]}][${precmd_functions[*]}]\" > \"\(hooksLog.path)\"; exit",
+            extraEnv: ["CALYX_SURFACE_ID": UUID().uuidString, "CALYX_ZSH_ZDOTDIR": userZdotdir.path]
+        )
+
+        let hooks = try String(contentsOf: hooksLog, encoding: .utf8)
+        XCTAssertTrue(hooks.contains("_calyx_preexec"), "hooks are registered at shell start whatever the marker -- got \(hooks)")
+        XCTAssertTrue(hooks.contains("_calyx_precmd"), "hooks are registered at shell start whatever the marker -- got \(hooks)")
+        XCTAssertEqual(
+            (try? String(contentsOf: userLog, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+            "USER_ZSHENV_SOURCED",
+            "the .zshenv relay must still source the user's .zshenv when tracking is off"
+        )
+        let lines = await waitForCurlLogLines(minCount: 1, timeout: 0.5)
+        XCTAssertTrue(lines.isEmpty, "no command event may be posted without the marker -- got \(lines)")
+    }
+
+    func test_realZshSession_markerPresent_registersHooksAndSourcesUserZshenv() async throws {
+        try installWithTrackingOn()
+        try writeFixtureEndpoint(port: Int.random(in: 49_152...65_000), token: "unused-token")
+        let userLog = tempDir.appendingPathComponent("user-zshenv.log")
+        let hooksLog = tempDir.appendingPathComponent("hooks.log")
+        let userZdotdir = try writeUserZshenv(logging: userLog)
+
+        try runInteractiveZsh(
+            command: "echo \"[${preexec_functions[*]}][${precmd_functions[*]}]\" > \"\(hooksLog.path)\"; exit",
+            extraEnv: ["CALYX_SURFACE_ID": UUID().uuidString, "CALYX_ZSH_ZDOTDIR": userZdotdir.path]
+        )
+
+        let hooks = try String(contentsOf: hooksLog, encoding: .utf8)
+        XCTAssertTrue(hooks.contains("_calyx_preexec"), "got \(hooks)")
+        XCTAssertTrue(hooks.contains("_calyx_precmd"), "got \(hooks)")
+        XCTAssertEqual(
+            (try? String(contentsOf: userLog, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+            "USER_ZSHENV_SOURCED"
+        )
+    }
+
+    func test_realFishSession_definesHooksWhetherOrNotTheMarkerExists() throws {
+        guard let fishPath = try locateExecutable(named: "fish") else {
+            throw XCTSkip("fish is not installed on this host, so the fish marker behaviour cannot be run")
+        }
+        _ = try ShellIntegrationInstaller.install(toDirectory: installRoot)
+        let fishFile = ShellIntegrationInstaller.fishIntegrationPath(in: installRoot)
+        let absentOutput = try runFish(fishPath: fishPath, script: "source \(fishFile.path); functions -q _calyx_preexec; and echo HOOKED; or echo UNHOOKED")
+        XCTAssertTrue(absentOutput.contains("HOOKED") && !absentOutput.contains("UNHOOKED"),
+                      "hooks are defined at shell start whatever the marker -- got \(absentOutput)")
+
+        try ShellIntegrationInstaller.createTrackingMarker(inDirectory: installRoot)
+        let presentOutput = try runFish(fishPath: fishPath, script: "source \(fishFile.path); functions -q _calyx_preexec; and echo HOOKED; or echo UNHOOKED")
+        XCTAssertTrue(presentOutput.contains("HOOKED") && !presentOutput.contains("UNHOOKED"), "got \(presentOutput)")
+    }
+
+    private func runFish(fishPath: String, script: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: fishPath)
+        process.arguments = ["--no-config", "-i", "-c", script]
+        process.environment = [
+            "HOME": tempDir.path,
+            "XDG_CONFIG_HOME": tempDir.appendingPathComponent(".config").path,
+            "PATH": "/usr/bin:/bin",
+            "CALYX_SURFACE_ID": UUID().uuidString,
+        ]
+        process.standardInput = FileHandle.nullDevice
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8) ?? ""
     }
 }

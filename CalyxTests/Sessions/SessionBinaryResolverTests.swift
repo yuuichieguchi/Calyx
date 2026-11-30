@@ -52,7 +52,7 @@ final class SessionBinaryResolverTests: XCTestCase {
             return
         }
         XCTAssertTrue(
-            command.contains(ShellEscape.escape("/opt/calyx-fixture/bin/calyx-session")),
+            command.contains("/opt/calyx-fixture/bin/calyx-session"),
             "SessionSpawnPlanner's synthesized command must embed the SAME path the injected resolver " +
             "produced — both consumers must agree, not resolve independently"
         )

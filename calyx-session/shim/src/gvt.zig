@@ -18,13 +18,19 @@ const ghostty = vt;
 /// process dies loudly and predictably instead.
 pub const panic = std.debug.FullPanic(gvtPanic);
 
+/// Best-effort write to stderr via libc (Zig 0.17 removed std.posix.write;
+/// the shim links libc). Errors and short writes are ignored: this runs
+/// on the way to abort.
+fn writeStderr(bytes: []const u8) void {
+    _ = std.c.write(std.posix.STDERR_FILENO, bytes.ptr, bytes.len);
+}
+
 fn gvtPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
     _ = first_trace_addr;
-    const stderr = std.posix.STDERR_FILENO;
-    _ = std.posix.write(stderr, "libgvt panic: ") catch {};
-    _ = std.posix.write(stderr, msg) catch {};
-    _ = std.posix.write(stderr, "\n") catch {};
-    std.posix.abort();
+    writeStderr("libgvt panic: ");
+    writeStderr(msg);
+    writeStderr("\n");
+    std.process.abort();
 }
 
 /// All shim allocations (terminal, streams, out-buffers) use the C
@@ -38,8 +44,9 @@ const alloc = std.heap.c_allocator;
 /// errno semantics.
 const err_invalid: i32 = -22;
 const err_nomem: i32 = -12;
-/// The VT stream rejected fed bytes for a reason other than allocation
-/// failure (mirrors -EPROTO). Kept in sync with `STREAM_ERROR_CODE` in
+/// The VT stream failed to process fed bytes, allocation failure
+/// included: ghostty 1.4 reports only a single failure flag (mirrors
+/// -EPROTO). Kept in sync with `STREAM_ERROR_CODE` in
 /// crates/vt/src/error.rs.
 const err_stream: i32 = -71;
 
@@ -87,10 +94,10 @@ const GvtTerminal = struct {
         const history = primary.pages.total_rows -| @as(usize, self.terminal.rows);
         if (history <= budget_rows) return;
         const excess = history - budget_rows;
-        primary.eraseRows(
-            .{ .history = .{} },
-            .{ .history = .{ .y = @intCast(excess - 1) } },
-        );
+        // `eraseHistory` always starts at the top of the history area, so
+        // this erases the same rows 0..excess-1 the former
+        // `eraseRows(.{ .history = .{} }, ...)` call did.
+        primary.eraseHistory(.{ .history = .{ .y = @intCast(excess - 1) } });
     }
 };
 
@@ -105,7 +112,7 @@ fn fromHandle(t: ?*anyopaque) ?*GvtTerminal {
 /// (src/termio/stream_handler.zig) so a detached session sees the same
 /// terminal identity it would when attached.
 const RespondingHandler = struct {
-    inner: ghostty.ReadonlyHandler,
+    inner: ghostty.TerminalStream.Handler,
     owner: *GvtTerminal,
 
     pub fn deinit(self: *RespondingHandler) void {
@@ -116,7 +123,7 @@ const RespondingHandler = struct {
         self: *RespondingHandler,
         comptime action: ghostty.StreamAction.Tag,
         value: ghostty.StreamAction.Value(action),
-    ) !void {
+    ) void {
         switch (action) {
             .device_status => self.deviceStatus(value.request),
             .device_attributes => self.deviceAttributes(value),
@@ -124,16 +131,52 @@ const RespondingHandler = struct {
             .request_mode_unknown => self.requestModeUnknown(value),
             .kitty_keyboard_query => self.kittyKeyboardQuery(),
             .xtversion => self.xtversion(),
+            // DEC mode 2033 announces visibility the moment it is
+            // enabled (as ghostty does); the mode itself is still set
+            // by the inner handler.
+            .set_mode => {
+                if (value.mode == .report_visibility) self.respond(not_visible_report);
+                self.inner.vt(action, value);
+            },
+            // XTRESTORE writes the saved value back and ghostty's
+            // setMode then runs for it, so a restored-enabled 2033
+            // reports too (stream_terminal.zig `.restore_mode`). The
+            // inner handler restores first; the report keys off the
+            // value now in effect, enabled or not.
+            .restore_mode => {
+                self.inner.vt(action, value);
+                if (value.mode == .report_visibility and
+                    self.inner.terminal.modes.get(.report_visibility))
+                {
+                    self.respond(not_visible_report);
+                }
+            },
             .size_report => self.sizeReport(value),
             // Color operations both mutate state (set/reset -> inner)
             // and answer queries (-> responder); intercept for the
             // queries, then delegate the whole action unchanged.
             .color_operation => {
                 self.colorQueries(&value);
-                try self.inner.vt(action, value);
+                self.inner.vt(action, value);
             },
-            else => try self.inner.vt(action, value),
+            else => self.inner.vt(action, value),
         }
+    }
+
+    /// `CSI ? 999 ; 2 n`: a session whose responder is registered has no
+    /// client attached, so it is never visible.
+    const not_visible_report = "\x1b[?999;2n";
+
+    /// Cursor row/column as a report shows them: region-relative under
+    /// origin mode, absolute otherwise (0-based).
+    fn cursorReportPos(self: *RespondingHandler) struct { x: usize, y: usize } {
+        const term = self.inner.terminal;
+        const cursor = &term.screens.active.cursor;
+        if (term.modes.get(.origin)) return .{
+            .x = cursor.x -| term.scrolling_region.left,
+            .y = cursor.y -| term.scrolling_region.top,
+        };
+        return .{ .x = cursor.x, .y = cursor.y };
     }
 
     fn respond(self: *RespondingHandler, bytes: []const u8) void {
@@ -145,14 +188,9 @@ const RespondingHandler = struct {
         switch (req) {
             .operating_status => self.respond("\x1b[0n"),
             .cursor_position => {
-                const term = self.inner.terminal;
-                const cursor = &term.screens.active.cursor;
                 // With origin mode set, CPR reports region-relative
                 // coordinates, mirroring ghostty's own handler.
-                const pos: struct { x: usize, y: usize } = if (term.modes.get(.origin)) .{
-                    .x = cursor.x -| term.scrolling_region.left,
-                    .y = cursor.y -| term.scrolling_region.top,
-                } else .{ .x = cursor.x, .y = cursor.y };
+                const pos = self.cursorReportPos();
                 var buf: [32]u8 = undefined;
                 const resp = std.fmt.bufPrint(
                     &buf,
@@ -163,6 +201,22 @@ const RespondingHandler = struct {
             },
             // Requires host theme knowledge the shim doesn't have.
             .color_scheme => {},
+            // DECXCPR adds a page number; ghostty has no page memory, so
+            // it is always 1.
+            .cursor_position_extended => {
+                const pos = self.cursorReportPos();
+                var buf: [32]u8 = undefined;
+                const resp = std.fmt.bufPrint(
+                    &buf,
+                    "\x1b[?{d};{d};1R",
+                    .{ pos.y + 1, pos.x + 1 },
+                ) catch return;
+                self.respond(resp);
+            },
+            // The responder is registered only while no client is
+            // attached, so the session is not visible (ghostty's
+            // device_status.zig encodes the same answer).
+            .visibility => self.respond(not_visible_report),
         }
     }
 
@@ -212,6 +266,18 @@ const RespondingHandler = struct {
                 const resp = std.fmt.bufPrint(
                     &buf,
                     "\x1b[8;{d};{d}t",
+                    .{ term.rows, term.cols },
+                ) catch return;
+                self.respond(resp);
+            },
+            // Text-area size again; like VTE, ghostty has no physical
+            // screen size to report.
+            .csi_19_t => {
+                const term = self.inner.terminal;
+                var buf: [32]u8 = undefined;
+                const resp = std.fmt.bufPrint(
+                    &buf,
+                    "\x1b[9;{d};{d}t",
                     .{ term.rows, term.cols },
                 ) catch return;
                 self.respond(resp);
@@ -315,12 +381,17 @@ pub export fn gvt_terminal_new(
 
     const self = alloc.create(GvtTerminal) catch return null;
 
-    const terminal = vt.Terminal.init(alloc, .{
+    const terminal = vt.Terminal.init((vt.TinyIo.init).io(), alloc, .{
         .cols = cols,
         .rows = rows,
         // Passed through as-is: ghostty-vt's own unit for scrollback
         // is a byte budget.
-        .max_scrollback = max_scrollback_bytes,
+        .max_scrollback_bytes = max_scrollback_bytes,
+        // The replay carries no images, and the read-only handler of
+        // ghostty 1.3.1 discarded APC. A zero limit makes 1.4 ignore
+        // Kitty graphics the same way (storage disabled), and screens
+        // created later inherit it.
+        .kitty_image_storage_limit = 0,
     }) catch {
         alloc.destroy(self);
         return null;
@@ -331,9 +402,12 @@ pub export fn gvt_terminal_new(
         .stream = undefined,
         .max_scrollback_bytes = max_scrollback_bytes,
     };
-    self.stream = .initAlloc(alloc, .{
-        .inner = .init(&self.terminal),
-        .owner = self,
+    self.stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .inner = .init(&self.terminal),
+            .owner = self,
+        },
     });
     return self;
 }
@@ -354,11 +428,15 @@ pub export fn gvt_terminal_feed(
     if (len == 0) return 0;
     const b = bytes orelse return err_invalid;
     self.fed = true;
-    self.stream.nextSlice(b[0..len]) catch |err| return switch (err) {
-        error.OutOfMemory => err_nomem,
-        else => err_stream,
-    };
+    // ghostty-vt >= 1.4 `nextSlice` no longer returns errors: the
+    // handler absorbs them and sets a sticky `semantic_failure` flag
+    // (stream_terminal.zig), which is raised for any failed VT action,
+    // not only allocation failure. Clear it before each feed so it
+    // reports this call only, and report it as a stream failure.
+    self.stream.handler.inner.semantic_failure = false;
+    self.stream.nextSlice(b[0..len]);
     self.enforceScrollbackBudget();
+    if (self.stream.handler.inner.semantic_failure) return err_stream;
     return 0;
 }
 
@@ -369,7 +447,7 @@ pub export fn gvt_terminal_resize(
 ) callconv(.c) i32 {
     const self = fromHandle(t) orelse return err_invalid;
     if (cols == 0 or rows == 0) return err_invalid;
-    self.terminal.resize(alloc, cols, rows) catch return err_nomem;
+    self.terminal.resize(alloc, .{ .cols = cols, .rows = rows }) catch return err_nomem;
     self.enforceScrollbackBudget();
     return 0;
 }
@@ -390,6 +468,15 @@ pub export fn gvt_render_replay(
     const buf = renderReplayAlloc(&self.terminal) catch return err_nomem;
     out.set(buf);
     return 0;
+}
+
+/// True when `bytes` has no C0 control or DEL byte, i.e. it can sit
+/// inside an OSC string without breaking the replay stream.
+fn oscFramable(bytes: []const u8) bool {
+    for (bytes) |c| {
+        if (c < 0x20 or c == 0x7f) return false;
+    }
+    return true;
 }
 
 /// Builds the replay byte sequence (blank slate, colors, screen
@@ -482,11 +569,14 @@ fn renderReplayAlloc(term: *const vt.Terminal) ![]u8 {
         .button => .mouse_event_button,
         .any => .mouse_event_any,
     };
-    inline for (@typeInfo(vt.Mode).@"enum".fields) |field| {
-        if (comptime !std.mem.eql(u8, field.name, "enable_mode_3")) {
-            const mode: vt.Mode = @enumFromInt(field.value);
+    // Zig 0.17 split std.builtin.Type.Enum.fields into parallel
+    // field_names / field_values arrays.
+    const mode_info = @typeInfo(vt.Mode).@"enum";
+    inline for (mode_info.field_names, mode_info.field_values) |field_name, field_value| {
+        if (comptime !std.mem.eql(u8, field_name, "enable_mode_3")) {
+            const mode: vt.Mode = @enumFromInt(field_value);
             const current = term.modes.get(mode);
-            const default_val = @field(term.modes.default, field.name);
+            const default_val = @field(term.modes.default, field_name);
             if (current != default_val and mode != mouse_winner) {
                 const tag: vt.modes.ModeTag = @bitCast(@intFromEnum(mode));
                 const prefix = if (tag.ansi) "" else "?";
@@ -525,7 +615,15 @@ fn renderReplayAlloc(term: *const vt.Terminal) ![]u8 {
     try w.writeAll("\x1b[H");
     try emitScreenContent(w, term.screens.active);
 
-    // Margins, tabstops, modifyOtherKeys, and OSC 7 come from ghostty's
+    // The shell's OSC 2 title, ahead of OSC 7: a client with no title
+    // yet takes the OSC 7 path as its title. ghostty's formatter has no
+    // title extra. An empty title reads as null. Control bytes cannot
+    // be framed in an OSC string, so such a title is skipped.
+    if (term.getTitle()) |title| {
+        if (oscFramable(title)) try w.print("\x1b]2;{s}\x1b\\", .{title});
+    }
+
+    // Margins, tabstops, and modifyOtherKeys come from ghostty's
     // own TerminalFormatter so their emission tracks upstream. They
     // must stay after content (margins would confine the row feed to
     // the scroll region) and before the final CUP (DECSTBM homes the
@@ -537,8 +635,13 @@ fn renderReplayAlloc(term: *const vt.Terminal) ![]u8 {
     tail.extra.scrolling_region = true;
     tail.extra.tabstops = true;
     tail.extra.keyboard = true;
-    tail.extra.pwd = true;
     try tail.format(w);
+
+    // OSC 7 is written here, not by the formatter's `pwd` extra: that
+    // writes `terminal.pwd.items`, which ends in a NUL sentinel.
+    if (term.getPwd()) |pwd| {
+        if (oscFramable(pwd)) try w.print("\x1b]7;{s}\x1b\\", .{pwd});
+    }
 
     // Active screen extras, then the cursor restore last.
     try emitScreenExtras(w, term.screens.active);
@@ -575,23 +678,12 @@ fn emitSemanticPromptState(w: *std.Io.Writer, screen: *const vt.Screen) !void {
     }
 }
 
-/// Number of rows up to and including the last row containing text.
-/// Scans bottom-up so a mostly-blank tail exits early.
-fn contentRows(pages: *const vt.PageList, total: usize) usize {
-    var blank_tail: usize = 0;
-    var it = pages.rowIterator(.left_up, .{ .screen = .{} }, null);
-    while (it.next()) |pin| {
-        const rac = pin.rowAndCell();
-        const cells = pin.node.data.getCells(rac.row);
-        if (vt.Cell.hasTextAny(cells)) return total - blank_tail;
-        blank_tail += 1;
-    }
-    return 0;
-}
-
 /// Emits one screen's cell contents (scrollback + visible area) as VT
 /// bytes: rows top to bottom, each terminated by CR LF, with SGR
-/// transitions where cell styles change.
+/// transitions where cell styles change. Since ghostty 1.4 the formatter
+/// itself emits the trailing blank rows for `.vt` output with
+/// `trim = false`, so the shim no longer pads them (doing so doubled the
+/// blank tail and grew the replayed terminal's scrollback).
 fn emitScreenContent(w: *std.Io.Writer, screen: *const vt.Screen) !void {
     var content: vt.formatter.PageListFormatter = .init(&screen.pages, .{
         .emit = .vt,
@@ -605,17 +697,6 @@ fn emitScreenContent(w: *std.Io.Writer, screen: *const vt.Screen) !void {
         .trim = false,
     });
     try content.format(w);
-
-    // The formatter emits `content_rows - 1` newlines (it never emits
-    // trailing blank rows), but the blank tail still determines
-    // scrollback depth and which line each visible row holds. Pad until
-    // the target has seen `total - 1` newlines so its row count and row
-    // alignment match ours. The `max(.., 1)` covers the no-content
-    // case, where the formatter emitted zero newlines rather than -1.
-    const total = screen.pages.total_rows;
-    const content_rows = contentRows(&screen.pages, total);
-    const padding = total - @max(content_rows, 1);
-    for (0..padding) |_| try w.writeAll("\r\n");
 }
 
 /// Emits one screen's non-content state: SGR style, hyperlink,
@@ -736,6 +817,33 @@ test "feed and dump round-trip" {
     try std.testing.expectEqual(@as(i32, 0), gvt_dump_text(handle, &ptr, &len));
     defer gvt_buffer_free(ptr, len);
     try std.testing.expectEqualStrings("hi", ptr.?[0..len]);
+}
+
+test "kitty graphics images are not stored" {
+    const handle = gvt_terminal_new(80, 24, 65536);
+    try std.testing.expect(handle != null);
+    defer gvt_terminal_free(handle);
+
+    // Transmit-and-display a 1x1 RGB image with the payload sent
+    // directly (t=d); the replay never carries images, so none may be
+    // kept.
+    const apc = "\x1b_Ga=T,f=24,s=1,v=1,t=d,i=1;AAAA\x1b\\";
+    try std.testing.expectEqual(@as(i32, 0), gvt_terminal_feed(handle, apc, apc.len));
+
+    const self = fromHandle(handle).?;
+    const storage = &self.terminal.screens.active.kitty_images;
+    try std.testing.expectEqual(@as(usize, 0), storage.images.count());
+    try std.testing.expectEqual(@as(usize, 0), storage.total_bytes);
+    try std.testing.expect(!storage.enabled());
+
+    // A screen created later (alternate) inherits the same limit.
+    try std.testing.expectEqual(@as(i32, 0), gvt_terminal_feed(handle, "\x1b[?1049h", 8));
+    try std.testing.expectEqual(@as(i32, 0), gvt_terminal_feed(handle, apc, apc.len));
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        self.terminal.screens.active.kitty_images.images.count(),
+    );
+    try std.testing.expect(!self.terminal.screens.active.kitty_images.enabled());
 }
 
 test "replay of a never-fed terminal is empty" {

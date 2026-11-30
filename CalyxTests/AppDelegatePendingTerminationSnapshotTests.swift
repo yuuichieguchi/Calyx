@@ -69,9 +69,9 @@ final class AppDelegatePendingTerminationSnapshotTests: XCTestCase {
             .appendingPathComponent("AppDelegatePendingTerminationSnapshotTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
         let dir = raw.resolvingSymlinksInPath()
-        setenv("CALYX_UITEST_SESSION_DIR", dir.path, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_UITEST_SESSION_DIR", dir.path)
         addTeardownBlock {
-            unsetenv("CALYX_UITEST_SESSION_DIR")
+            LaunchEnvironment._removeOverrideForTesting("CALYX_UITEST_SESSION_DIR")
             try? FileManager.default.removeItem(at: dir)
         }
         return SessionPersistenceActor()

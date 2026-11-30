@@ -134,10 +134,9 @@ final class CalyxWindowControllerRemoteReconnectEstablishTests: XCTestCase {
     /// this contract exists to fix.
     func test_performReconnect_remoteSession_establishesFromSurfaceSurvivalAlone_withoutDaemonProbe() throws {
         let localBin = "/tmp/calyx-session-sentinel-\(UUID().uuidString)"
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", localBin, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", localBin)
         defer {
-            if let originalBinPath { setenv("CALYX_SESSION_BIN", originalBinPath, 1) } else { unsetenv("CALYX_SESSION_BIN") }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let fixture = driveReconnect(host: "devbox.example.com")
@@ -172,10 +171,9 @@ final class CalyxWindowControllerRemoteReconnectEstablishTests: XCTestCase {
     /// this contract's fix might otherwise be tempted to introduce.
     func test_performReconnect_localSession_stillRequiresDaemonProbe_regressionGuard() throws {
         let localBin = "/tmp/calyx-session-sentinel-\(UUID().uuidString)"
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", localBin, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", localBin)
         defer {
-            if let originalBinPath { setenv("CALYX_SESSION_BIN", originalBinPath, 1) } else { unsetenv("CALYX_SESSION_BIN") }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
 
         let fixture = driveReconnect(host: nil)

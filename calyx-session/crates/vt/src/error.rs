@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-/// Status code libgvt returns when the VT stream rejects fed bytes for
-/// a reason other than allocation failure. Kept in sync with
+/// Status code libgvt returns when the VT stream failed to process fed
+/// bytes. The cause is not distinguished: allocation failure is one of
+/// the possible causes. Kept in sync with
 /// `err_stream` in `calyx-session/shim/src/gvt.zig`.
 const STREAM_ERROR_CODE: i32 = -71;
 
@@ -14,7 +15,8 @@ pub enum VtError {
     /// (`gvt_terminal_new` returned NULL): invalid dimensions or
     /// allocation failure.
     TerminalCreationFailed,
-    /// libgvt's VT stream failed to process the bytes fed to it.
+    /// libgvt's VT stream failed to process the bytes fed to it, for any
+    /// reason including allocation failure.
     Stream(&'static str),
     /// libgvt returned an unrecognized non-zero status code.
     Code { op: &'static str, code: i32 },

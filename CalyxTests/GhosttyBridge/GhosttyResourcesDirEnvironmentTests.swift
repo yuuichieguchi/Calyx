@@ -1,78 +1,32 @@
-//
-//  GhosttyResourcesDirEnvironmentTests.swift
-//  CalyxTests
-//
-//  The persistent-session shell-integration fix: the process-
-//  environment application half of the GHOSTTY_RESOURCES_DIR fix (see
-//  GhosttyResourcesDirResolverTests's header for the resolver half this
-//  pairs with, and this codebase's known gap noted in architecture.md
-//  §3). Calyx's own bundled ghostty resources are version-matched to the
-//  embedded libghostty, so a resolved path must OVERWRITE any inherited
-//  value (e.g. a standalone Ghostty.app's own GHOSTTY_RESOURCES_DIR,
-//  leaked in via `open` from a Ghostty-hosted shell during development,
-//  the only reason the variable is present at all in today's dev
-//  sessions) rather than deferring to it -- an inherited path may not
-//  match the libghostty version Calyx actually embeds.
-//
-//  Under test: GhosttyResourcesDirEnvironment.
-//
-//  Proposed API (Calyx/GhosttyBridge/GhosttyResourcesDirEnvironment.swift):
-//
-//    enum GhosttyResourcesDirEnvironment {
-//        static let variableName: String   // "GHOSTTY_RESOURCES_DIR"
-//        static func apply(_ resolvedPath: String?)
-//            // resolvedPath != nil: setenv(variableName, resolvedPath, 1)
-//            //   (overwrite = 1, deliberate -- see header above)
-//            // resolvedPath == nil: no-op, leaves any existing value
-//            //   (or absence of one) exactly as it was
-//    }
-//
-//  Coverage:
-//  - apply(_:) with a valid resolved path overwrites a pre-existing
-//    (bogus) value
-//  - apply(_:) with a valid resolved path sets the variable when nothing
-//    was set before
-//  - apply(nil) leaves a pre-existing value completely untouched
-//  - apply(nil) leaves an unset variable unset
-//
-//  Environment save/restore mirrors the CALYX_SESSION_BIN idiom already
-//  established by AppDelegateRestoreRemoteSessionTests/
-//  CalyxWindowControllerRemoteReconnectCommandTests (save the original
-//  value in setUp, setenv it back or unsetenv in tearDown), so this test
-//  host's real process environment is never left polluted for later
-//  tests.
-//
-
 import XCTest
 @testable import Calyx
 
 final class GhosttyResourcesDirEnvironmentTests: XCTestCase {
 
     private let variableName = "GHOSTTY_RESOURCES_DIR"
-    private var originalValue: String?
+    private var recordedSets: [(name: String, value: String)] = []
 
     override func setUp() {
         super.setUp()
-        originalValue = ProcessInfo.processInfo.environment[variableName]
+        recordedSets = []
+        LaunchEnvironment._setterForTesting = { [unowned self] name, value in
+            self.recordedSets.append((name, value))
+            LaunchEnvironment._setOverrideForTesting(name, value)
+        }
     }
 
     override func tearDown() {
-        if let originalValue {
-            setenv(variableName, originalValue, 1)
-        } else {
-            unsetenv(variableName)
-        }
+        LaunchEnvironment._setterForTesting = nil
+        LaunchEnvironment._resetOverridesForTesting()
         super.tearDown()
     }
 
     private func currentValue() -> String? {
-        getenv(variableName).map { String(cString: $0) }
+        LaunchEnvironment.value(variableName)
     }
 
-    // MARK: - apply(_:)
-
     func test_apply_withResolvedPath_overwritesPreExistingBogusValue() {
-        setenv(variableName, "/bogus/inherited/path", 1)
+        LaunchEnvironment._setOverrideForTesting(variableName, "/bogus/inherited/path")
 
         GhosttyResourcesDirEnvironment.apply("/opt/calyx-fixture/Resources/ghostty")
 
@@ -83,15 +37,17 @@ final class GhosttyResourcesDirEnvironmentTests: XCTestCase {
     }
 
     func test_apply_withResolvedPath_setsVariableWhenNoneWasSetBefore() {
-        unsetenv(variableName)
+        LaunchEnvironment._setOverrideForTesting(variableName, nil)
 
         GhosttyResourcesDirEnvironment.apply("/opt/calyx-fixture/Resources/ghostty")
 
         XCTAssertEqual(currentValue(), "/opt/calyx-fixture/Resources/ghostty")
+        XCTAssertEqual(recordedSets.map(\.name), [variableName])
+        XCTAssertEqual(recordedSets.map(\.value), ["/opt/calyx-fixture/Resources/ghostty"])
     }
 
     func test_apply_withNilResolution_leavesPreExistingValueUntouched() {
-        setenv(variableName, "/bogus/inherited/path", 1)
+        LaunchEnvironment._setOverrideForTesting(variableName, "/bogus/inherited/path")
 
         GhosttyResourcesDirEnvironment.apply(nil)
 
@@ -102,7 +58,7 @@ final class GhosttyResourcesDirEnvironmentTests: XCTestCase {
     }
 
     func test_apply_withNilResolution_leavesVariableUnset() {
-        unsetenv(variableName)
+        LaunchEnvironment._setOverrideForTesting(variableName, nil)
 
         GhosttyResourcesDirEnvironment.apply(nil)
 
@@ -110,5 +66,6 @@ final class GhosttyResourcesDirEnvironmentTests: XCTestCase {
             currentValue(),
             "when the bundle check failed and nothing was set before, apply(nil) must not set the variable"
         )
+        XCTAssertTrue(recordedSets.isEmpty)
     }
 }

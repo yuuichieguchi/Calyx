@@ -568,14 +568,9 @@ final class CockpitTabCreateCwdWiringTests: XCTestCase {
 
     func test_persistentBranch_spawnArgv_reachesAttachCommandAsArgvFlags() throws {
         SessionSettings.persistentSessionsEnabled = true
-        let originalBinPath = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        setenv("CALYX_SESSION_BIN", "/usr/bin/true", 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", "/usr/bin/true")
         defer {
-            if let originalBinPath {
-                setenv("CALYX_SESSION_BIN", originalBinPath, 1)
-            } else {
-                unsetenv("CALYX_SESSION_BIN")
-            }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
         }
         let (controller, _) = makeController()
         let newSurfaceID = UUID()

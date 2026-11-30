@@ -29,7 +29,7 @@ protocol SessionRootResolverProtocol: Sendable {
 struct SessionRootResolver: SessionRootResolverProtocol {
     private let environment: [String: String]
 
-    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(environment: [String: String] = LaunchEnvironment.values) {
         self.environment = environment
     }
 

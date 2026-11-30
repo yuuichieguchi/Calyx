@@ -44,6 +44,8 @@ class SurfaceView: NSView {
 
     /// Whether the view is focused.
     private(set) var focused: Bool = false
+    private(set) var bellRinging = false
+    private var bellObserver: NSObjectProtocol?
 
     /// The previous pressure stage for force touch handling.
     private var prevPressureStage: Int = 0
@@ -175,6 +177,9 @@ class SurfaceView: NSView {
         // The ghostty surface's userdata is an unretained pointer to this view, so the surface must be
         // freed synchronously here; deferring it lets a queued action dereference a freed view.
         surfaceController?.freeSurface()
+        if let bellObserver {
+            NotificationCenter.default.removeObserver(bellObserver)
+        }
         smoothScrollResetTimer?.invalidate()
         virtualMomentumTimer?.invalidate()
         if let obs = smoothScrollSettingObserver {
@@ -189,6 +194,9 @@ class SurfaceView: NSView {
     // MARK: - Setup
 
     private func setupView() {
+        bellObserver = NotificationCenter.default.addObserver(forName: .ghosttyRingBell, object: self, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bellRinging = true }
+        }
         wantsLayer = true
 
         // Replace the default layer with a configured CAMetalLayer for GPU rendering.
@@ -351,7 +359,11 @@ class SurfaceView: NSView {
             SecureInput.shared.setScoped(ObjectIdentifier(self), focused: newFocused)
         }
         if newFocused {
+            bellRinging = false
             focusHost?.surfaceDidBecomeActive(self)
+            if let surfaceController {
+                GhosttyClipboard.presenterLookup(surfaceController)?.surfaceDidGainFocus(surfaceController)
+            }
         }
     }
 
@@ -390,6 +402,7 @@ class SurfaceView: NSView {
     // MARK: - Keyboard Input
 
     override func keyDown(with event: NSEvent) {
+        bellRinging = false
         guard let surfaceController else {
             interpretKeyEvents([event])
             return

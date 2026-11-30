@@ -121,13 +121,11 @@ final class AppDelegateRestoreRemoteSessionTests: XCTestCase {
     private func withBinarySentinels(
         local: String, ssh: String, _ body: () throws -> Void
     ) rethrows {
-        let originalLocal = ProcessInfo.processInfo.environment["CALYX_SESSION_BIN"]
-        let originalSSH = ProcessInfo.processInfo.environment["CALYX_SSH_BIN"]
-        setenv("CALYX_SESSION_BIN", local, 1)
-        setenv("CALYX_SSH_BIN", ssh, 1)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SESSION_BIN", local)
+        LaunchEnvironment._setOverrideForTesting("CALYX_SSH_BIN", ssh)
         defer {
-            if let originalLocal { setenv("CALYX_SESSION_BIN", originalLocal, 1) } else { unsetenv("CALYX_SESSION_BIN") }
-            if let originalSSH { setenv("CALYX_SSH_BIN", originalSSH, 1) } else { unsetenv("CALYX_SSH_BIN") }
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SESSION_BIN")
+            LaunchEnvironment._removeOverrideForTesting("CALYX_SSH_BIN")
         }
         try body()
     }
@@ -197,7 +195,7 @@ final class AppDelegateRestoreRemoteSessionTests: XCTestCase {
                                         "A leaf whose SessionRef has host != nil must still synthesize a " +
                                         "command -- remoteAttachCommand never returns nil, unlike reattachCommand")
             // "'" + sshBin: same shSafeToken unconditional-quoting note as the local test above.
-            XCTAssertTrue(command.hasPrefix("'\(sshBin)"),
+            XCTAssertTrue(command.hasPrefix("/usr/bin/env -u CALYX_ZSH_ZDOTDIR ") && command.contains(" '\(sshBin)' -t -- "),
                           "A remote SessionRef (host != nil) must synthesize remoteAttachCommand, whose first " +
                           "word is the ssh binary, never the local calyx-session binary")
             XCTAssertFalse(command.contains(localBin),

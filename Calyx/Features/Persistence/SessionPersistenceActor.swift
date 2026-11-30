@@ -20,7 +20,7 @@ actor SessionPersistenceActor {
 
     init() {
         let calyxDir: URL
-        if let testDir = ProcessInfo.processInfo.environment["CALYX_UITEST_SESSION_DIR"] {
+        if let testDir = LaunchEnvironment.value("CALYX_UITEST_SESSION_DIR") {
             calyxDir = URL(fileURLWithPath: testDir, isDirectory: true)
         } else {
             // SessionRootResolver is the single definition of the session
