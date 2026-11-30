@@ -103,7 +103,7 @@ enum AgentIPCRowResolver {
     }
 
     /// Shown when the server switched to a new token because the previous
-    /// port was held by another process. README's IPC section mirrors it.
+    /// port was held by another process.
     static let tokenRenewedNotice =
         "IPC token renewed because another process held the previous port. " +
         "CLI config files no longer store the token; new agent sessions need no change. " +
