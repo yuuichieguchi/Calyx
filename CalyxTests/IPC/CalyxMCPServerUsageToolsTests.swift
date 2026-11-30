@@ -72,6 +72,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
     private var probe: UsageBridgeProbe!
     private var agentEndpointDir: String!
     private let testToken = "test-token-usage-tools"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerUsageToolsTests"
 
     override func setUp() async throws {
         try await super.setUp()
@@ -80,6 +81,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
         server = CalyxMCPServer(agentEndpointDirectory: agentEndpointDir)
         server.agentRegistry = AgentRegistry()
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
         probe = UsageBridgeProbe()
     }
 
@@ -92,6 +94,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         try await super.tearDown()
     }
 
@@ -184,7 +187,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
             XCTAssertEqual(response.statusCode, 200)
             let names = try toolNames(response.body)
             XCTAssertEqual(names.filter { $0 == "usage_report" }.count, 1)
-            XCTAssertEqual(names.count, 87)
+            XCTAssertEqual(names.count, 32)
         }
     }
 
@@ -204,25 +207,18 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
         XCTAssertEqual(usageParagraphs(registered).count, 1, registered)
         XCTAssertEqual(usageParagraphs(plain), usageParagraphs(registered))
         XCTAssertEqual(usageParagraphs(MCPRouter.instructions).count, 1)
-        // The paragraph is about the usage_* surface as a whole.
-        XCTAssertTrue(usageParagraphs(plain).first?.contains("usage_") == true)
     }
 
-    // R5b: the paragraph is the contract's exact text, and nothing of the
-    // transcript-based version 1 remains in it.
+    // R5b: the paragraph is exactly the one-sentence usage_report text, and
+    // nothing of the transcript-based version 1 remains in it.
     func test_instructions_usageParagraph_isTheContractsText() throws {
         let paragraph = try XCTUnwrap(usageParagraphs(MCPRouter.instructions).first)
         let lowered = paragraph.lowercased()
 
         XCTAssertEqual(
             paragraph,
-            "Usage tools (usage_*) report Claude Code token usage as counted by Claude Code itself and received by "
-                + "Calyx over its telemetry, and work only while Settings > Agents > Usage Tracking is on. Use "
-                + "usage_report to aggregate input, cache and output tokens by model, effort, thread, agent_type, "
-                + "day, project or session, optionally limited to the last N days, a since/until range, one session "
-                + "(session_id \"current\" is the session in your own pane), a project or a thread. Rows with "
-                + "unreported true are tokens Calyx knows were used but did not receive in detail; the notes field "
-                + "explains them.")
+            "usage_report reports the Claude Code token usage Calyx received and works only while "
+                + "Settings > Agents > Usage Tracking is on.")
         for gone in ["transcript", "lower bound", "lower than", "branch", "advisor", "responses", "thinking_tokens"] {
             XCTAssertFalse(lowered.contains(gone), "\(gone) in \(paragraph)")
         }

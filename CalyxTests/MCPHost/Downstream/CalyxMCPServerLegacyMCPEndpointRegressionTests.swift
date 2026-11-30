@@ -20,6 +20,7 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
 
     private var server: CalyxMCPServer!
     private let testToken = "regression-test-token"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerLegacyMCPEndpointRegressionTests"
     private var agentEndpointDir: String!
 
     override func setUp() {
@@ -29,6 +30,7 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
         server = CalyxMCPServer(agentEndpointDirectory: agentEndpointDir)
         server.agentRegistry = AgentRegistry()
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
     }
 
     override func tearDown() {
@@ -38,6 +40,7 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         super.tearDown()
     }
 
@@ -59,6 +62,7 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
     // MARK: - tools/list: still exactly 87, unaffected by the new catalog
 
     func test_postMCP_toolsList_stillReturnsExactly87Tools() async throws {
+        MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         let req = request(path: "/mcp", body: jsonRPC(method: "tools/list"), token: testToken)
         let resp = await server.route(request: req)
         XCTAssertEqual(resp.statusCode, 200)

@@ -114,7 +114,7 @@ final class MCPUsageBridge {
             description: "Report Claude Code token usage as counted by Claude Code itself and received by Calyx, "
                 + "aggregated by the group_by dimensions (default model and effort). Each row carries input, "
                 + "cache read, cache creation and output token sums and the last timestamp; rows with unreported "
-                + "true are tokens Calyx knows were used but did not receive in detail. totals covers every "
+                + "true are tokens Calyx knows were used but did not receive in detail, and the notes field explains them. totals covers every "
                 + "matching row, also when limit cut the rows. Requires Settings > Agents > Usage Tracking.",
             inputSchema: MCPRouter.schema(
                 properties: [

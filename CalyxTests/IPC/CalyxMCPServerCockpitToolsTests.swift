@@ -11,7 +11,8 @@
 //  Coverage:
 //  - tools/list includes pane_list/pane_split/tab_create/agent_status (ungated)
 //    and pane_run/pane_send_keys/palette_execute (human-approval
-//    gated), totaling 87 (6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_*)
+//    gated); the default listing is 32 tools, and 87 (6 IPC + 70 LSP +
+//    3 terminal_* + 7 Cockpit + 1 usage_*) applies when every group is enabled
 //  - tools/call pane_list dispatches through the injected FakeCockpitAccess
 //    and returns the panes JSON MCPCockpitBridge builds
 //  - a Cockpit tool call does not trigger syncBoundPeerInboxCounts (it's
@@ -67,6 +68,7 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
 
     private var server: CalyxMCPServer!
     private let testToken = "cockpit-tools-token"
+    private let toolGroupSuiteName = "com.calyx.tests.CalyxMCPServerCockpitToolsTests"
 
     /// Test-isolated `agent-endpoint.json` directory, passed to `server`
     /// via the required `agentEndpointDirectory` init parameter, so
@@ -82,6 +84,7 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).path
         server = CalyxMCPServer(agentEndpointDirectory: agentEndpointDir)
         server._testSetToken(testToken)
+        MCPToolGroupSettings._testUseSuite(named: toolGroupSuiteName)
     }
 
     override func tearDown() {
@@ -91,6 +94,7 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: agentEndpointDir)
         }
         agentEndpointDir = nil
+        MCPToolGroupSettings._testTeardownSuite(named: toolGroupSuiteName)
         super.tearDown()
     }
 
@@ -142,11 +146,12 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         XCTAssertTrue(names.contains("pane_split"), "tools/list must surface pane_split")
         XCTAssertTrue(names.contains("tab_create"), "tools/list must surface tab_create")
         XCTAssertTrue(names.contains("agent_status"), "tools/list must surface agent_status")
-        XCTAssertEqual(tools.count, 87,
-                       "tools/list must return 6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_* = 87 tools")
+        XCTAssertEqual(tools.count, 32,
+                       "default tools/list must return 6 IPC + 3 terminal_* + 7 Cockpit + 1 usage_* + 8 lspBasic + 7 lspSetup = 32 tools")
     }
 
     func test_toolsList_advertises87_includesGatedTools() async throws {
+        MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         let data = makeRequest(method: "tools/list")
 
         let (statusCode, body) = await server.handleJSONRPC(data: data, authToken: testToken)
