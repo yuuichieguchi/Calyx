@@ -29,6 +29,11 @@ struct AgentHooksResult: Sendable {
     /// integration, and `IPCConfigResult` has no pi counterpart.
     let pi: ConfigStatus
     let momonga: ConfigStatus
+    /// Google Antigravity's axis: Calyx's `calyx-agent-monitor` entry in
+    /// `~/.gemini/config/hooks.json`. Antigravity has no IPC config axis
+    /// here (`IPCConfigResult`), so like pi it reaches the Agents sidebar
+    /// through this axis alone.
+    let antigravity: ConfigStatus
 
     /// Every axis paired with the label rendered for it, in print order.
     /// `anySucceeded` and `issueMessages` both derive from this, and so
@@ -43,6 +48,7 @@ struct AgentHooksResult: Sendable {
             ("Grok hooks", grok),
             ("pi extension", pi),
             ("MomongaCode hooks", momonga),
+            ("Antigravity hooks", antigravity),
         ]
     }
 
@@ -108,7 +114,8 @@ struct AgentHooksCoordinator: Sendable {
                 openCode: installOpenCode(),
                 grok: scriptFailureStatus(error, directory: AgentToolPaths.grokConfigDirectory),
                 pi: installPi(),
-                momonga: scriptFailureStatus(error, directory: AgentToolPaths.momongaConfigDirectory)
+                momonga: scriptFailureStatus(error, directory: AgentToolPaths.momongaConfigDirectory),
+                antigravity: scriptFailureStatus(error, directory: AgentToolPaths.antigravityConfigDirectory)
             )
         }
 
@@ -118,7 +125,8 @@ struct AgentHooksCoordinator: Sendable {
             openCode: installOpenCode(),
             grok: installGrok(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
             pi: installPi(),
-            momonga: installMomonga(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath)
+            momonga: installMomonga(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
+            antigravity: installAntigravity(scriptPath: scriptPath)
         )
     }
 
@@ -133,7 +141,8 @@ struct AgentHooksCoordinator: Sendable {
             openCode: removeOpenCode(),
             grok: removeGrok(),
             pi: removePi(),
-            momonga: removeMomonga()
+            momonga: removeMomonga(),
+            antigravity: removeAntigravity()
         )
     }
 
@@ -165,12 +174,14 @@ struct AgentHooksCoordinator: Sendable {
         let grokInstalled = GrokHooksConfigManager.areHooksInstalled()
         let piInstalled = PiExtensionManager.isInstalled()
         let momongaInstalled = MomongaHooksConfigManager.areHooksInstalled()
+        let antigravityInstalled = AntigravityHooksConfigManager.areHooksInstalled()
 
         guard claudeInstalled || codexInstalled || openCodeInstalled || grokInstalled || piInstalled
-            || momongaInstalled else {
+            || momongaInstalled || antigravityInstalled else {
             let skipped = ConfigStatus.skipped(reason: "not installed")
             return AgentHooksResult(
-                claudeCode: skipped, codex: skipped, openCode: skipped, grok: skipped, pi: skipped, momonga: skipped
+                claudeCode: skipped, codex: skipped, openCode: skipped, grok: skipped, pi: skipped, momonga: skipped,
+                antigravity: skipped
             )
         }
 
@@ -186,7 +197,8 @@ struct AgentHooksCoordinator: Sendable {
                 openCode: resyncOpenCode(alreadyInstalled: openCodeInstalled),
                 grok: resyncScriptFailureStatus(error, alreadyInstalled: grokInstalled),
                 pi: resyncPi(alreadyInstalled: piInstalled),
-                momonga: resyncScriptFailureStatus(error, alreadyInstalled: momongaInstalled)
+                momonga: resyncScriptFailureStatus(error, alreadyInstalled: momongaInstalled),
+                antigravity: resyncScriptFailureStatus(error, alreadyInstalled: antigravityInstalled)
             )
         }
 
@@ -204,7 +216,8 @@ struct AgentHooksCoordinator: Sendable {
             pi: resyncPi(alreadyInstalled: piInstalled),
             momonga: resyncMomonga(
                 alreadyInstalled: momongaInstalled, scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
-            )
+            ),
+            antigravity: resyncAntigravity(alreadyInstalled: antigravityInstalled, scriptPath: scriptPath)
         )
     }
 
@@ -449,6 +462,41 @@ struct AgentHooksCoordinator: Sendable {
         }
         return captureStatus {
             try writeMomongaHooks(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath)
+        }
+    }
+
+    // MARK: - Private: Antigravity
+
+    private static func installAntigravity(scriptPath: String) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.antigravityConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try AntigravityHooksConfigManager.installHooks(scriptPath: scriptPath)
+        }
+    }
+
+    private static func removeAntigravity() -> ConfigStatus {
+        // See removeClaudeCode's comment: removal must check whether
+        // Calyx's own entry is actually installed, not just whether
+        // ~/.gemini/antigravity-cli exists.
+        guard AntigravityHooksConfigManager.areHooksInstalled() else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try AntigravityHooksConfigManager.removeHooks()
+        }
+    }
+
+    /// `resyncInstalled()`'s Antigravity leg -- see `resyncClaudeCode`'s
+    /// own doc comment for why `alreadyInstalled` is a pre-captured
+    /// snapshot rather than a fresh `areHooksInstalled()` call.
+    private static func resyncAntigravity(alreadyInstalled: Bool, scriptPath: String) -> ConfigStatus {
+        guard alreadyInstalled else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try AntigravityHooksConfigManager.installHooks(scriptPath: scriptPath)
         }
     }
 

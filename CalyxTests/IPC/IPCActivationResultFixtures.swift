@@ -36,7 +36,11 @@ func hooksResult(
     openCode: ConfigStatus = .skipped(reason: "not installed"),
     grok: ConfigStatus = .skipped(reason: "not installed"),
     pi: ConfigStatus = .skipped(reason: "not installed"),
-    momonga: ConfigStatus = .skipped(reason: "not installed")
+    momonga: ConfigStatus = .skipped(reason: "not installed"),
+    antigravity: ConfigStatus = .skipped(reason: "not installed")
 ) -> AgentHooksResult {
-    AgentHooksResult(claudeCode: claudeCode, codex: codex, openCode: openCode, grok: grok, pi: pi, momonga: momonga)
+    AgentHooksResult(
+        claudeCode: claudeCode, codex: codex, openCode: openCode, grok: grok, pi: pi, momonga: momonga,
+        antigravity: antigravity
+    )
 }

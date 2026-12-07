@@ -59,7 +59,8 @@ private func makeDeactivationReport() -> IPCDeactivationReport {
             openCode: .skipped(reason: "test"),
             grok: .skipped(reason: "test"),
             pi: .skipped(reason: "test"),
-            momonga: .skipped(reason: "test")
+            momonga: .skipped(reason: "test"),
+            antigravity: .skipped(reason: "test")
         )
     )
 }

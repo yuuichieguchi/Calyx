@@ -80,6 +80,17 @@ final class SessionResumePlannerTests: XCTestCase {
         XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: "momonga", agentSessionID: ""))
     }
 
+    func test_resumeCommand_antigravity_buildsExpectedShape() {
+        XCTAssertEqual(
+            SessionResumePlanner.resumeCommand(agentKind: AgentEntry.antigravityKind, agentSessionID: "abc-123"),
+            "agy --resume abc-123"
+        )
+    }
+
+    func test_resumeCommand_antigravity_emptyAgentSessionID_returnsNil() {
+        XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: AgentEntry.antigravityKind, agentSessionID: ""))
+    }
+
     func test_resumeCommand_remainingKinds_stillHaveNoResumeCommand() {
         for kind in [AgentEntry.codexKind, AgentEntry.openCodeKind, AgentEntry.hermesKind, AgentEntry.piKind,
                      "Momonga", "momonga-code", "MomongaCode"] {

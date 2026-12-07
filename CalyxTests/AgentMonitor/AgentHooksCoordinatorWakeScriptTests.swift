@@ -98,6 +98,7 @@ final class AgentHooksCoordinatorWakeScriptTests: XCTestCase {
         let guarded = [
             claudeDirectory!, codexDirectory!, grokDirectory!, installDirectory!, settingsPath!,
             openCodeDirectory, piDirectory,
+            AgentToolPaths.antigravityConfigDirectory, AgentToolPaths.antigravityHooksPath,
         ]
         for path in guarded where !path.hasPrefix(root + "/") {
             throw UnsafeEnvironment(description: "\(path) does not lie beneath the test root \(root)")
@@ -112,6 +113,7 @@ final class AgentHooksCoordinatorWakeScriptTests: XCTestCase {
             claudeDirectory!, codexDirectory!, grokDirectory!,
             agentScriptPath!, approvalScriptPath!, wakeScriptPath!,
             openCodeDirectory, piDirectory,
+            AgentToolPaths.antigravityConfigDirectory, AgentToolPaths.antigravityHooksPath,
         ]
         movedAside = [:]
         asideDirectory = nil
@@ -140,6 +142,7 @@ final class AgentHooksCoordinatorWakeScriptTests: XCTestCase {
             for path in [
                 claudeDirectory!, codexDirectory!, grokDirectory!,
                 agentScriptPath!, approvalScriptPath!, wakeScriptPath!,
+                AgentToolPaths.antigravityConfigDirectory, AgentToolPaths.antigravityHooksPath,
             ] {
                 try? fm.removeItem(atPath: path)
             }

@@ -68,6 +68,22 @@ final class AgentToolPathsTests: XCTestCase {
         XCTAssertEqual(AgentToolPaths.momongaConfigDirectory(testRoot: "/tmp/root"), "/tmp/root/.momonga")
     }
 
+    func test_antigravityConfigDirectory_productionRoot() {
+        XCTAssertEqual(AgentToolPaths.antigravityConfigDirectory(testRoot: nil), NSHomeDirectory() + "/.gemini/antigravity-cli")
+    }
+
+    func test_antigravityConfigDirectory_withTestRoot() {
+        XCTAssertEqual(AgentToolPaths.antigravityConfigDirectory(testRoot: "/tmp/root"), "/tmp/root/.gemini/antigravity-cli")
+    }
+
+    func test_antigravityHooksPath_productionRoot() {
+        XCTAssertEqual(AgentToolPaths.antigravityHooksPath(testRoot: nil), NSHomeDirectory() + "/.gemini/config/hooks.json")
+    }
+
+    func test_antigravityHooksPath_withTestRoot() {
+        XCTAssertEqual(AgentToolPaths.antigravityHooksPath(testRoot: "/tmp/root"), "/tmp/root/.gemini/config/hooks.json")
+    }
+
     // MARK: - testRoot override
 
     func test_claudeConfigDirectory_withTestRoot() {
