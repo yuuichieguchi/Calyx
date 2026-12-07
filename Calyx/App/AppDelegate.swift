@@ -932,7 +932,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
 
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(window.backingScaleFactor)
-        return registry.createSurface(app: app, config: config, pwd: nil, command: command)
+        return registry.createSurface(
+            app: app,
+            config: config,
+            pwd: nil,
+            command: command,
+            initialSize: currentWindowController?.expectedSingleTerminalSize()
+        )
     }
 
     /// `herdrTabCoordinator`'s own `HerdrNativeSurfaceFactory
@@ -1987,7 +1993,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(window.backingScaleFactor)
 
-        guard let surfaceID = tab.registry.createSurface(app: app, config: config, pwd: tab.pwd, command: command) else {
+        guard let surfaceID = tab.registry.createSurface(
+            app: app,
+            config: config,
+            pwd: tab.pwd,
+            command: command,
+            initialSize: target.expectedSingleTerminalSize()
+        ) else {
             logger.error("Failed to create herdr attach surface")
             return
         }
@@ -3420,10 +3432,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
         // `createSurfaceWithPwd` spawning its own per-surface Task (see
         // its own doc comment).
         var agentResumeCandidates: [(tab: Tab, surfaceID: UUID, sessionID: String)] = []
+        let leafSizes = (window.windowController as? CalyxWindowController)?.expectedLeafTerminalSizes(for: tab.splitTree) ?? [:]
 
         for oldID in oldLeafIDs {
             guard let created = createSurfaceWithPwd(
-                tab: tab, app: app, window: window, oldLeafID: oldID, herdrTerminalIDCache: herdrTerminalIDCache
+                tab: tab,
+                app: app,
+                window: window,
+                oldLeafID: oldID,
+                herdrTerminalIDCache: herdrTerminalIDCache,
+                initialSize: leafSizes[oldID]
             ) else {
                 continue
             }
@@ -3567,8 +3585,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
         tab: Tab, app: ghostty_app_t, window: NSWindow,
         herdrTerminalIDCache: HerdrRestoreTerminalIDCache = HerdrRestoreTerminalIDCache()
     ) -> Bool {
+        let singleSize = (window.windowController as? CalyxWindowController)?.expectedSingleTerminalSize()
         guard let created = createSurfaceWithPwd(
-            tab: tab, app: app, window: window, herdrTerminalIDCache: herdrTerminalIDCache
+            tab: tab, app: app, window: window, herdrTerminalIDCache: herdrTerminalIDCache, initialSize: singleSize
         ) else {
             return false
         }
@@ -3612,7 +3631,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// so this method never waits on the daemon.
     private func createSurfaceWithPwd(
         tab: Tab, app: ghostty_app_t, window: NSWindow, oldLeafID: UUID? = nil,
-        herdrTerminalIDCache: HerdrRestoreTerminalIDCache
+        herdrTerminalIDCache: HerdrRestoreTerminalIDCache,
+        initialSize: NSSize? = nil
     ) -> (surfaceID: UUID, agentResumeSessionID: String?)? {
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(window.backingScaleFactor)
@@ -3658,7 +3678,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
                 #if DEBUG
                 _createSurfaceWithPwdCommandObserverForTesting?(oldLeafID, command)
                 #endif
-                guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command, oldLeafID: oldLeafID) else {
+                guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command, oldLeafID: oldLeafID, initialSize: initialSize) else {
                     return nil
                 }
                 if let herdrPaneRef {
@@ -3696,7 +3716,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
             _createSurfaceWithPwdCommandObserverForTesting?(oldLeafID, command)
             #endif
             if let command {
-                guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command, oldLeafID: oldLeafID) else {
+                guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command, oldLeafID: oldLeafID, initialSize: initialSize) else {
                     return nil
                 }
                 return (surfaceID, sessionRef.sessionID)
@@ -3706,7 +3726,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
             _createSurfaceWithPwdCommandObserverForTesting?(oldLeafID, nil)
             #endif
         }
-        guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: nil, oldLeafID: oldLeafID) else {
+        guard let surfaceID = createRegistrySurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: nil, oldLeafID: oldLeafID, initialSize: initialSize) else {
             return nil
         }
         return (surfaceID, nil)
@@ -3782,14 +3802,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, HerdrSessionPresenceObserver
     /// (see its own doc comment) can intercept exactly that call and
     /// nothing else.
     private func createRegistrySurface(
-        tab: Tab, app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?, oldLeafID: UUID?
+        tab: Tab, app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?, oldLeafID: UUID?, initialSize: NSSize? = nil
     ) -> UUID? {
         #if DEBUG
         if let hook = _createSurfaceWithPwdHookForTesting {
             return hook(oldLeafID)
         }
         #endif
-        return tab.registry.createSurface(app: app, config: config, pwd: pwd, command: command)
+        return tab.registry.createSurface(app: app, config: config, pwd: pwd, command: command, initialSize: initialSize)
     }
 
     #if DEBUG

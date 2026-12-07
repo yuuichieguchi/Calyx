@@ -248,6 +248,24 @@ class SurfaceView: NSView {
             surfaceController?.setDisplayID(screen.displayID ?? 0)
         }
 
+        // Sync drawable/surface size now that we belong to a window with a real
+        // backing scale, and trigger the first refresh if the view already has
+        // its final frame (AppKit may skip setFrameSize when size matches).
+        if frame.width > 0, frame.height > 0 {
+            let scaledSize = convertToBacking(NSRect(origin: .zero, size: frame.size)).size
+            if let metalLayer = layer as? CAMetalLayer {
+                metalLayer.drawableSize = scaledSize
+            }
+            surfaceController?.updateSize(
+                width: UInt32(scaledSize.width),
+                height: UInt32(scaledSize.height)
+            )
+            if needsInitialRefresh {
+                needsInitialRefresh = false
+                surfaceController?.refresh()
+            }
+        }
+
         // Update tracking areas.
         updateTrackingAreas()
     }
@@ -289,6 +307,11 @@ class SurfaceView: NSView {
 
         // Skip zero-size updates to prevent Metal layer bad state.
         guard newSize.width > 0, newSize.height > 0 else { return }
+
+        // While detached from a window, convertToBacking(_:) falls back to 1x,
+        // which would send a half-size resize on Retina displays. viewDidMoveToWindow()
+        // synchronizes the real backing size once attached.
+        guard window != nil else { return }
 
         // Update the metal layer drawable size.
         let scaledSize = convertToBacking(NSRect(origin: .zero, size: newSize)).size

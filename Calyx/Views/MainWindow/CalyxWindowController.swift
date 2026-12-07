@@ -736,6 +736,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         setupCommandRegistry()
         setupUI()
         if !restoring {
+            window.layoutIfNeeded()
             setupTerminalSurface(host: initialHost)
             // Must run before window.center() below: a fresh window's
             // initial content size (from ghostty's window-width/
@@ -1207,7 +1208,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
 
         guard let surfaceID = createManagedSurface(
             tab: tab, app: app, config: config,
-            explicitCwd: tab.pwd, sessionFallbackCwd: nil, origin: .tab, host: host
+            explicitCwd: tab.pwd, sessionFallbackCwd: nil, origin: .tab, host: host,
+            initialSize: expectedSingleTerminalSize()
         ) else {
             logger.error("Failed to create initial surface")
             return
@@ -1334,7 +1336,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         origin: SessionSpawnOrigin,
         host: String? = nil,
         initialGridSize: SessionInitialGridSize? = nil,
-        spawnArgv: [String]? = nil
+        spawnArgv: [String]? = nil,
+        initialSize: NSSize? = nil
     ) -> UUID? {
         let sessionCwd = explicitCwd ?? sessionFallbackCwd ?? NSHomeDirectory()
         let context = SessionSpawnContext(
@@ -1364,7 +1367,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                 return hook()
             }
             #endif
-            return tab.registry.createSurface(app: app, config: config, pwd: explicitCwd, command: command)
+            return tab.registry.createSurface(app: app, config: config, pwd: explicitCwd, command: command, initialSize: initialSize)
         case .persistent(let sessionID, let command, let planHost):
             #if DEBUG
             _createManagedSurfacePwdObserverForTesting?(sessionCwd)
@@ -1377,7 +1380,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
                 return surfaceID
             }
             #endif
-            guard let surfaceID = tab.registry.createSurface(app: app, config: config, pwd: sessionCwd, command: command) else {
+            guard let surfaceID = tab.registry.createSurface(app: app, config: config, pwd: sessionCwd, command: command, initialSize: initialSize) else {
                 return nil
             }
             tab.sessionRefs[surfaceID] = SessionRef(sessionID: sessionID, host: planHost)
@@ -1898,6 +1901,66 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func expectedTerminalContainerLayout() -> (bounds: CGRect, insets: NSEdgeInsets, style: PaneLayoutStyle)? {
+        if let container = splitContainerView,
+           container.bounds.width > 0, container.bounds.height > 0 {
+            return (container.bounds, container.contentInsets, container.style)
+        }
+        guard let window else { return nil }
+        let contentSize = window.contentLayoutRect.size
+        guard contentSize.width > 0, contentSize.height > 0 else { return nil }
+        let style = PaneAppearanceSettings.layoutStyle
+        let insets = PaneLayoutGeometry.outerInsets(
+            cardTopFollowsHeaderPills: !recoveryBarModel.showRecoveryBar,
+            style: style
+        )
+        let sidebarWidth = windowSession.showSidebar ? windowSession.sidebarWidth : 0
+        let composeHeight = windowSession.showComposeOverlay ? windowSession.composeOverlayHeight : 0
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: max(0, contentSize.width - sidebarWidth),
+            height: max(0, contentSize.height - composeHeight)
+        )
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        return (bounds, insets, style)
+    }
+
+    func expectedSingleTerminalSize() -> NSSize? {
+        guard let layout = expectedTerminalContainerLayout() else { return nil }
+        return PaneLayoutGeometry.singleTerminalSize(
+            containerBounds: layout.bounds,
+            insets: layout.insets,
+            style: layout.style
+        )
+    }
+
+    func expectedLeafTerminalSizes(for tree: SplitTree) -> [UUID: NSSize] {
+        guard let layout = expectedTerminalContainerLayout() else { return [:] }
+        return PaneLayoutGeometry.leafTerminalSizes(
+            for: tree,
+            containerBounds: layout.bounds,
+            insets: layout.insets,
+            style: layout.style
+        )
+    }
+
+    func expectedSplitNewLeafTerminalSize(
+        splitting targetLeafID: UUID,
+        in tree: SplitTree,
+        direction: SplitDirection
+    ) -> NSSize? {
+        guard let layout = expectedTerminalContainerLayout() else { return nil }
+        return PaneLayoutGeometry.splitNewLeafTerminalSize(
+            splitting: targetLeafID,
+            in: tree,
+            direction: direction,
+            containerBounds: layout.bounds,
+            insets: layout.insets,
+            style: layout.style
+        )
+    }
+
     private func updateTerminalLayout() {
         guard let tab = activeTab, let container = splitContainerView else { return }
         container.updateLayout(tree: tab.splitTree)
@@ -2062,7 +2125,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             explicitCwd: Self.normalizedCwdOverride(spawnCwd),
             sessionFallbackCwd: livePaneCwd(of: activeTab?.splitTree.focusedLeafID, in: activeTab),
             origin: .tab, host: host, initialGridSize: initialGridSize,
-            spawnArgv: spawnArgv
+            spawnArgv: spawnArgv,
+            initialSize: expectedSingleTerminalSize()
         ) else {
             logger.error("Failed to create surface for new tab")
             return nil
@@ -2140,7 +2204,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
 
         guard let newSurfaceID = createManagedSurface(
             tab: tab, app: app, config: resolvedConfig,
-            explicitCwd: nil, sessionFallbackCwd: livePaneCwd(of: surfaceID, in: tab), origin: .tab
+            explicitCwd: nil, sessionFallbackCwd: livePaneCwd(of: surfaceID, in: tab), origin: .tab,
+            initialSize: expectedSplitNewLeafTerminalSize(splitting: surfaceID, in: tab.splitTree, direction: direction)
         ) else {
             return nil
         }
@@ -2527,7 +2592,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             explicitCwd: nil,
             sessionFallbackCwd: livePaneCwd(of: activeTab?.splitTree.focusedLeafID, in: activeTab),
             origin: .tab,
-            initialGridSize: initialGridSize
+            initialGridSize: initialGridSize,
+            initialSize: expectedSingleTerminalSize()
         ) else {
             logger.error("Failed to create surface for new group")
             return
@@ -4596,14 +4662,14 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// `_performReconnectSurfaceCreationHookForTesting` can intercept
     /// exactly that call and nothing else.
     private func createReconnectSurface(
-        tab: Tab, app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?
+        tab: Tab, app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?, initialSize: NSSize? = nil
     ) -> UUID? {
         #if DEBUG
         if let hook = _performReconnectSurfaceCreationHookForTesting {
             return hook()
         }
         #endif
-        return tab.registry.createSurface(app: app, config: config, pwd: pwd, command: command)
+        return tab.registry.createSurface(app: app, config: config, pwd: pwd, command: command, initialSize: initialSize)
     }
 
     /// Positive-evidence check `performReconnect`'s grace
@@ -4666,7 +4732,15 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(window.backingScaleFactor)
 
-        guard let newSurfaceID = createReconnectSurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command) else {
+        let existingSize = tab.registry.view(for: oldSurfaceID)?.frame.size
+        let initialSize: NSSize?
+        if let existingSize, existingSize.width > 0, existingSize.height > 0 {
+            initialSize = existingSize
+        } else {
+            initialSize = expectedLeafTerminalSizes(for: tab.splitTree)[oldSurfaceID]
+        }
+
+        guard let newSurfaceID = createReconnectSurface(tab: tab, app: app, config: config, pwd: tab.pwd, command: command, initialSize: initialSize) else {
             logger.error("Failed to create reconnect surface for session \(sessionID, privacy: .public)")
             return
         }

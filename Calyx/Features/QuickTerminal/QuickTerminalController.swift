@@ -157,7 +157,11 @@ class QuickTerminalController: NSObject, NSWindowDelegate {
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(quickWindow?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
 
-        guard let surfaceID = newTab.registry.createSurface(app: app, config: config) else {
+        let initialSize = quickWindow.map(\.contentLayoutRect.size).flatMap {
+            $0.width > 0 && $0.height > 0 ? $0 : nil
+        }
+
+        guard let surfaceID = newTab.registry.createSurface(app: app, config: config, initialSize: initialSize) else {
             logger.error("Failed to create quick terminal surface")
             return
         }

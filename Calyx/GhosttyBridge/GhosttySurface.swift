@@ -49,10 +49,16 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     static var surfaceSetFocusFunction: (ghostty_surface_t, Bool) -> Void = { GhosttyFFI.surfaceSetFocus($0, focused: $1) }
     static var surfaceRefreshFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceRefresh
     static var surfaceSetContentScaleFunction: (ghostty_surface_t, Double, Double) -> Void = { GhosttyFFI.surfaceSetContentScale($0, xScale: $1, yScale: $2) }
+    static var surfaceSetSizeFunction: (ghostty_surface_t, UInt32, UInt32) -> Void = { GhosttyFFI.surfaceSetSize($0, width: $1, height: $2) }
+    static var surfaceSizeFunction: (ghostty_surface_t) -> ghostty_surface_size_s = GhosttyFFI.surfaceSize
+    static var surfaceSetDisplayIDFunction: (ghostty_surface_t, UInt32) -> Void = { GhosttyFFI.surfaceSetDisplayID($0, displayID: $1) }
     #else
     static let surfaceSetFocusFunction: (ghostty_surface_t, Bool) -> Void = { GhosttyFFI.surfaceSetFocus($0, focused: $1) }
     static let surfaceRefreshFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceRefresh
     static let surfaceSetContentScaleFunction: (ghostty_surface_t, Double, Double) -> Void = { GhosttyFFI.surfaceSetContentScale($0, xScale: $1, yScale: $2) }
+    static let surfaceSetSizeFunction: (ghostty_surface_t, UInt32, UInt32) -> Void = { GhosttyFFI.surfaceSetSize($0, width: $1, height: $2) }
+    static let surfaceSizeFunction: (ghostty_surface_t) -> ghostty_surface_size_s = GhosttyFFI.surfaceSize
+    static let surfaceSetDisplayIDFunction: (ghostty_surface_t, UInt32) -> Void = { GhosttyFFI.surfaceSetDisplayID($0, displayID: $1) }
     #endif
 
     /// Unique identifier for this surface.
@@ -173,19 +179,31 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
 
         // Set the display ID if we have a window on a screen.
         if let screen = view.window?.screen {
-            GhosttyFFI.surfaceSetDisplayID(newSurface, displayID: screen.displayID ?? 0)
+            Self.surfaceSetDisplayIDFunction(newSurface, screen.displayID ?? 0)
         }
 
-        GhosttyFFI.surfaceSetContentScale(newSurface, xScale: config.scale_factor, yScale: config.scale_factor)
+        Self.surfaceSetContentScaleFunction(newSurface, config.scale_factor, config.scale_factor)
 
         // Set initial size from the view's frame (in backing pixels).
+        // When detached from a window, convertToBacking(_:) falls back to 1x;
+        // scale by config.scale_factor so Retina panes don't start at half size.
         // Skip if frame is zero — layout will provide the real size later.
-        let backingFrame = view.convertToBacking(view.frame)
-        if backingFrame.width > 0, backingFrame.height > 0 {
-            GhosttyFFI.surfaceSetSize(
+        let backingSize: NSSize
+        if view.window != nil {
+            backingSize = view.convertToBacking(view.frame).size
+        } else {
+            let scale = CGFloat(config.scale_factor)
+            backingSize = NSSize(
+                width: view.frame.width * scale,
+                height: view.frame.height * scale
+            )
+        }
+        if backingSize.width.isFinite, backingSize.height.isFinite,
+           backingSize.width > 0, backingSize.height > 0 {
+            Self.surfaceSetSizeFunction(
                 newSurface,
-                width: UInt32(backingFrame.width),
-                height: UInt32(backingFrame.height)
+                UInt32(backingSize.width),
+                UInt32(backingSize.height)
             )
         }
 
@@ -231,10 +249,10 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Update the surface size in framebuffer pixels.
     func updateSize(width: UInt32, height: UInt32) {
         guard let surface else { return }
-        GhosttyFFI.surfaceSetSize(surface, width: width, height: height)
+        Self.surfaceSetSizeFunction(surface, width, height)
 
         // Update cached size metrics.
-        self.surfaceSize = GhosttyFFI.surfaceSize(surface)
+        self.surfaceSize = Self.surfaceSizeFunction(surface)
     }
 
     /// Update the content scale factors.
@@ -272,7 +290,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Set the display ID (used for vsync with CVDisplayLink).
     func setDisplayID(_ displayID: UInt32) {
         guard let surface else { return }
-        GhosttyFFI.surfaceSetDisplayID(surface, displayID: displayID)
+        Self.surfaceSetDisplayIDFunction(surface, displayID)
     }
 
     func setColorScheme(_ scheme: ghostty_color_scheme_e) {
