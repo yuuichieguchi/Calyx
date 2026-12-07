@@ -24,11 +24,27 @@ final class GhosttyConfigManager {
     /// Keys that Calyx manages (overrides from user's ghostty config).
     /// Used for UI display in Settings and drift-prevention tests.
     static let managedKeys: [String] = [
+        "background",
         "background-opacity",
         "background-blur",
         "background-opacity-cells",
         "foreground",
     ]
+
+    /// Returns the background override line for the runtime config, or nil for Ghostty preset.
+    /// Non-Ghostty presets always get an explicit background matching the resolved theme color
+    /// so Ghostty's OSC 11 responses (and cursor/reverse-video colors) stay in sync with
+    /// Calyx's window background.
+    /// Ghostty preset returns nil so the user's own background config applies.
+    static func backgroundOverrideLine(
+        preset: String,
+        customHex: String
+    ) -> String? {
+        guard preset != "ghostty" else { return nil }
+        let bg = ThemeColorPreset.resolve(preset: preset, customHex: customHex)
+        let hex = HexColor.toHex(bg)
+        return "background = \(hex)"
+    }
 
     /// Returns the foreground override line for the runtime config, or nil for Ghostty preset.
     /// Non-Ghostty presets always get an explicit foreground (white or black) based on
@@ -171,9 +187,10 @@ final class GhosttyConfigManager {
         return cfg
     }
 
-    /// Builds the text of the Calyx-managed runtime override block, plus an
-    /// appended foreground override line when `foregroundOverrideLine`
-    /// returns one. Pure function: no I/O, no UserDefaults access.
+    /// Builds the text of the Calyx-managed runtime override block, plus
+    /// appended background and foreground override lines when
+    /// `backgroundOverrideLine` and `foregroundOverrideLine` return them.
+    /// Pure function: no I/O, no UserDefaults access.
     /// With macOS Reduce Transparency the window draws an opaque theme-color
     /// sheet (`GlassTheme.reducedTransparencyFill`), so cells and the text
     /// color are computed for full opacity.
@@ -194,6 +211,12 @@ final class GhosttyConfigManager {
         """
 
         var finalText = text
+        if let bgLine = backgroundOverrideLine(
+            preset: preset,
+            customHex: customHex
+        ) {
+            finalText += "\n\(bgLine)"
+        }
         if let fgLine = foregroundOverrideLine(
             preset: preset,
             customHex: customHex,

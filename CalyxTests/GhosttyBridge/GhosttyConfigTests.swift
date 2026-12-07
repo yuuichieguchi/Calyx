@@ -5,6 +5,7 @@
 // Verifies deprecated keys are removed from preset and existing configs.
 
 import AppKit
+import GhosttyKit
 import Testing
 @testable import Calyx
 
@@ -177,6 +178,7 @@ struct GhosttyConfigTests {
     @Test("managedKeys contains all expected keys")
     func managedKeysContainsExpectedKeys() {
         let expectedKeys = [
+            "background",
             "background-opacity",
             "background-blur",
             "background-opacity-cells",
@@ -221,20 +223,71 @@ struct GhosttyConfigTests {
 
     @Test("managedKeys covers all keys from applyRuntimeOverrides output")
     func managedKeysCoverRuntimeOverrides() {
-        // The runtime override text is generated inside applyRuntimeOverrides.
-        // We verify against the known keys it produces. These are the key names
-        // that appear as "key = value" lines in the runtime override block.
-        let runtimeKeys = [
-            "background-opacity",
-            "background-blur",
-            "background-opacity-cells",
-        ]
+        let overrideText = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "original",
+            customHex: "#000000"
+        )
+        let runtimeKeys = overrideText
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .compactMap { line -> String? in
+                guard let eqIndex = line.firstIndex(of: "=") else { return nil }
+                return line[line.startIndex..<eqIndex].trimmingCharacters(in: .whitespaces)
+            }
 
+        #expect(runtimeKeys.contains("background"))
+        #expect(runtimeKeys.contains("foreground"))
         let managed = Set(GhosttyConfigManager.managedKeys)
         for key in runtimeKeys {
             #expect(managed.contains(key),
                     "managedKeys should contain runtime override key '\(key)'")
         }
+    }
+}
+
+// MARK: - backgroundOverrideLine Tests
+
+@MainActor
+@Suite("GhosttyConfigManager.backgroundOverrideLine Tests")
+struct GhosttyConfigBackgroundOverrideTests {
+
+    @Test("Original preset returns background = #050D1C")
+    func originalPresetReturnsOriginalHex() {
+        let result = GhosttyConfigManager.backgroundOverrideLine(
+            preset: "original",
+            customHex: "#AABBCC"
+        )
+        #expect(result == "background = #050D1C")
+    }
+
+    @Test("Named presets return their resolved hex colors")
+    func namedPresetsReturnExpectedHex() {
+        #expect(GhosttyConfigManager.backgroundOverrideLine(preset: "red", customHex: "#000000") == "background = #1C0505")
+        #expect(GhosttyConfigManager.backgroundOverrideLine(preset: "black", customHex: "#FFFFFF") == "background = #000000")
+    }
+
+    @Test("Custom preset returns normalized custom hex")
+    func customPresetReturnsCustomHex() {
+        #expect(GhosttyConfigManager.backgroundOverrideLine(preset: "custom", customHex: "#F0F0F0") == "background = #F0F0F0")
+        #expect(GhosttyConfigManager.backgroundOverrideLine(preset: "custom", customHex: "aabbcc") == "background = #AABBCC")
+    }
+
+    @Test("Custom preset with invalid hex falls back to original")
+    func customPresetInvalidHexFallsBackToOriginal() {
+        #expect(GhosttyConfigManager.backgroundOverrideLine(preset: "custom", customHex: "invalid") == "background = #050D1C")
+    }
+
+    @Test("Ghostty preset returns nil (no override)")
+    func ghosttyPresetReturnsNil() {
+        let result = GhosttyConfigManager.backgroundOverrideLine(
+            preset: "ghostty",
+            customHex: "#AABBCC"
+        )
+        #expect(result == nil,
+                "Ghostty preset should return nil (background managed by user's ghostty config)")
     }
 }
 
@@ -461,6 +514,40 @@ struct GhosttyConfigRuntimeOverrideTextTests {
         #expect(!result.contains("foreground ="),
                 "The ghostty preset must not append a foreground override line")
     }
+
+    @Test("Non-ghostty preset emits the exact background override line")
+    func nonGhosttyPresetEmitsBackgroundLine() {
+        let originalResult = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "original",
+            customHex: "#000000"
+        )
+        let originalLines = originalResult.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(originalLines.contains("background = #050D1C"))
+
+        let customResult = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "custom",
+            customHex: "#F0F0F0"
+        )
+        let customLines = customResult.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(customLines.contains("background = #F0F0F0"))
+    }
+
+    @Test("ghostty preset emits no background line")
+    func ghosttyPresetEmitsNoBackgroundLine() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "ghostty",
+            customHex: "#AABBCC"
+        )
+        let lines = result.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(!lines.contains { $0.hasPrefix("background =") },
+                "The ghostty preset must not emit a background override line")
+    }
 }
 
 @MainActor
@@ -545,6 +632,111 @@ struct GhosttyConfigRuntimeOverrideReduceTransparencyTests {
         # --- End Calyx Runtime Override ---
         """
         #expect(result == expected)
+    }
+
+    @Test("Non-ghostty preset with reduceTransparency true still emits background line")
+    func nonGhosttyPresetReduceTransparencyEmitsBackgroundLine() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.0,
+            opacityCells: false,
+            preset: "custom",
+            customHex: "#F0F0F0",
+            reduceTransparency: true
+        )
+        let lines = result.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.contains("background = #F0F0F0"))
+    }
+}
+
+@MainActor
+@Suite("GhosttyConfigManager runtimeOverrideText libghostty loading Tests")
+struct GhosttyConfigRuntimeOverrideLibghosttyTests {
+
+    private func loadConfigWithBaseAndRuntimeOverride(
+        baseContents: String,
+        preset: String,
+        customHex: String
+    ) throws -> (background: ghostty_config_color_s, foreground: ghostty_config_color_s) {
+        _ = GhosttyAppController.shared
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GhosttyConfigOverrideTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let baseURL = dir.appendingPathComponent("config")
+        let overrideURL = dir.appendingPathComponent("calyx-runtime.conf")
+        try baseContents.write(to: baseURL, atomically: true, encoding: .utf8)
+
+        let overrideText = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: preset,
+            customHex: customHex
+        )
+        try (overrideText + "\n").write(to: overrideURL, atomically: true, encoding: .utf8)
+
+        let cfg = try #require(GhosttyFFI.configNew())
+        defer { GhosttyFFI.configFree(cfg) }
+
+        GhosttyFFI.configLoadFile(cfg, path: baseURL.path)
+        GhosttyFFI.configLoadFile(cfg, path: overrideURL.path)
+        GhosttyFFI.configFinalize(cfg)
+
+        #expect(GhosttyFFI.configDiagnosticsCount(cfg) == 0)
+
+        var bg = ghostty_config_color_s()
+        let bgFound = "background".withCString { ptr in
+            GhosttyFFI.configGet(cfg, &bg, ptr, UInt("background".utf8.count))
+        }
+        #expect(bgFound)
+
+        var fg = ghostty_config_color_s()
+        let fgFound = "foreground".withCString { ptr in
+            GhosttyFFI.configGet(cfg, &fg, ptr, UInt("foreground".utf8.count))
+        }
+        #expect(fgFound)
+
+        return (bg, fg)
+    }
+
+    @Test("Custom light preset overrides user Ghostty background #1e1e2e")
+    func customLightPresetOverridesUserBackground() throws {
+        let colors = try loadConfigWithBaseAndRuntimeOverride(
+            baseContents: "background = #1e1e2e\n",
+            preset: "custom",
+            customHex: "#F0F0F0"
+        )
+        #expect(colors.background.r == 0xF0)
+        #expect(colors.background.g == 0xF0)
+        #expect(colors.background.b == 0xF0)
+        #expect(colors.foreground.r == 0x00)
+        #expect(colors.foreground.g == 0x00)
+        #expect(colors.foreground.b == 0x00)
+    }
+
+    @Test("Original preset overrides user Ghostty background #1e1e2e")
+    func originalPresetOverridesUserBackground() throws {
+        let colors = try loadConfigWithBaseAndRuntimeOverride(
+            baseContents: "background = #1e1e2e\n",
+            preset: "original",
+            customHex: "#000000"
+        )
+        #expect(colors.background.r == 0x05)
+        #expect(colors.background.g == 0x0D)
+        #expect(colors.background.b == 0x1C)
+    }
+
+    @Test("Ghostty preset preserves user Ghostty background #1e1e2e")
+    func ghosttyPresetPreservesUserBackground() throws {
+        let colors = try loadConfigWithBaseAndRuntimeOverride(
+            baseContents: "background = #1e1e2e\n",
+            preset: "ghostty",
+            customHex: "#F0F0F0"
+        )
+        #expect(colors.background.r == 0x1E)
+        #expect(colors.background.g == 0x1E)
+        #expect(colors.background.b == 0x2E)
     }
 }
 
