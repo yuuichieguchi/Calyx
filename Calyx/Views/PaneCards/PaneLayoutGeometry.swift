@@ -152,4 +152,72 @@ enum PaneLayoutGeometry {
             terminal: CGRect(x: 0, y: headerHeight, width: size.width, height: size.height - headerHeight)
         )
     }
+
+    static func singleTerminalSize(
+        containerBounds: CGRect,
+        insets: NSEdgeInsets,
+        style: PaneLayoutStyle
+    ) -> NSSize? {
+        guard containerBounds.width > 0, containerBounds.height > 0 else { return nil }
+        let rect = contentRect(bounds: containerBounds, insets: insets)
+        let size = cardInterior(size: rect.size, style: style).terminal.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        return size
+    }
+
+    static func leafTerminalSizes(
+        for tree: SplitTree,
+        containerBounds: CGRect,
+        insets: NSEdgeInsets,
+        style: PaneLayoutStyle
+    ) -> [UUID: NSSize] {
+        guard containerBounds.width > 0, containerBounds.height > 0,
+              let root = tree.root else { return [:] }
+        var result: [UUID: NSSize] = [:]
+        collectLeafTerminalSizes(
+            node: root,
+            in: contentRect(bounds: containerBounds, insets: insets),
+            style: style,
+            into: &result
+        )
+        return result
+    }
+
+    static func splitNewLeafTerminalSize(
+        splitting targetLeafID: UUID,
+        in tree: SplitTree,
+        direction: SplitDirection,
+        containerBounds: CGRect,
+        insets: NSEdgeInsets,
+        style: PaneLayoutStyle
+    ) -> NSSize? {
+        guard tree.allLeafIDs().contains(targetLeafID) else { return nil }
+        let placeholderID = UUID()
+        let (previewTree, _) = tree.insert(at: targetLeafID, direction: direction, newID: placeholderID)
+        return leafTerminalSizes(
+            for: previewTree,
+            containerBounds: containerBounds,
+            insets: insets,
+            style: style
+        )[placeholderID]
+    }
+
+    private static func collectLeafTerminalSizes(
+        node: SplitNode,
+        in rect: CGRect,
+        style: PaneLayoutStyle,
+        into result: inout [UUID: NSSize]
+    ) {
+        switch node {
+        case .leaf(let id):
+            let size = cardInterior(size: rect.size, style: style).terminal.size
+            if size.width > 0, size.height > 0 {
+                result[id] = size
+            }
+        case .split(let data):
+            let rects = splitRects(in: rect, ratio: data.ratio, direction: data.direction, style: style)
+            collectLeafTerminalSizes(node: data.first, in: rects.first, style: style, into: &result)
+            collectLeafTerminalSizes(node: data.second, in: rects.second, style: style, into: &result)
+        }
+    }
 }

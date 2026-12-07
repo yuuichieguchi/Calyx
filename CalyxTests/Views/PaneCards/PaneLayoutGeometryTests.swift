@@ -297,4 +297,109 @@ final class PaneLayoutGeometryTests: XCTestCase {
         XCTAssertNil(interior.header)
         XCTAssertEqual(interior.terminal, CGRect(x: 0, y: 0, width: 400, height: 300))
     }
+
+    func test_singleTerminalSize_lines_matchesContainerBounds() {
+        let size = PaneLayoutGeometry.singleTerminalSize(
+            containerBounds: Self.containerBounds,
+            insets: NSEdgeInsetsZero,
+            style: .lines
+        )
+        XCTAssertEqual(size, NSSize(width: 800, height: 600))
+    }
+
+    func test_singleTerminalSize_cards_subtractsInsetsAndHeaderHeight() {
+        let size = PaneLayoutGeometry.singleTerminalSize(
+            containerBounds: Self.containerBounds,
+            insets: cardsInsets,
+            style: .cards
+        )
+        XCTAssertEqual(size, NSSize(width: 776, height: 559))
+    }
+
+    func test_singleTerminalSize_zeroBounds_returnsNil() {
+        XCTAssertNil(PaneLayoutGeometry.singleTerminalSize(
+            containerBounds: .zero,
+            insets: cardsInsets,
+            style: .cards
+        ))
+    }
+
+    func test_leafTerminalSizes_nestedSplits_matchesRecursiveLayout() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let tree = SplitTree(root: .split(SplitData(
+            direction: .horizontal,
+            ratio: 0.5,
+            first: .leaf(id: a),
+            second: .split(SplitData(
+                direction: .vertical,
+                ratio: 0.5,
+                first: .leaf(id: b),
+                second: .leaf(id: c)
+            ))
+        )), focusedLeafID: a)
+
+        let lineSizes = PaneLayoutGeometry.leafTerminalSizes(
+            for: tree,
+            containerBounds: Self.containerBounds,
+            insets: NSEdgeInsetsZero,
+            style: .lines
+        )
+        let firstH = PaneLayoutGeometry.splitRects(in: Self.containerBounds, ratio: 0.5, direction: .horizontal, style: .lines)
+        let secondV = PaneLayoutGeometry.splitRects(in: firstH.second, ratio: 0.5, direction: .vertical, style: .lines)
+        XCTAssertEqual(lineSizes[a], firstH.first.size)
+        XCTAssertEqual(lineSizes[b], secondV.first.size)
+        XCTAssertEqual(lineSizes[c], secondV.second.size)
+
+        let cardSizes = PaneLayoutGeometry.leafTerminalSizes(
+            for: tree,
+            containerBounds: Self.containerBounds,
+            insets: cardsInsets,
+            style: .cards
+        )
+        let content = PaneLayoutGeometry.contentRect(bounds: Self.containerBounds, insets: cardsInsets)
+        let cardH = PaneLayoutGeometry.splitRects(in: content, ratio: 0.5, direction: .horizontal, style: .cards)
+        let cardV = PaneLayoutGeometry.splitRects(in: cardH.second, ratio: 0.5, direction: .vertical, style: .cards)
+        XCTAssertEqual(cardSizes[a], PaneLayoutGeometry.cardInterior(size: cardH.first.size, style: .cards).terminal.size)
+        XCTAssertEqual(cardSizes[b], PaneLayoutGeometry.cardInterior(size: cardV.first.size, style: .cards).terminal.size)
+        XCTAssertEqual(cardSizes[c], PaneLayoutGeometry.cardInterior(size: cardV.second.size, style: .cards).terminal.size)
+    }
+
+    func test_splitNewLeafTerminalSize_horizontalAndVertical_andUnknownLeaf() {
+        let existing = UUID()
+        let tree = SplitTree(leafID: existing)
+
+        let hSize = PaneLayoutGeometry.splitNewLeafTerminalSize(
+            splitting: existing,
+            in: tree,
+            direction: .horizontal,
+            containerBounds: Self.containerBounds,
+            insets: cardsInsets,
+            style: .cards
+        )
+        let content = PaneLayoutGeometry.contentRect(bounds: Self.containerBounds, insets: cardsInsets)
+        let hRects = PaneLayoutGeometry.splitRects(in: content, ratio: 0.5, direction: .horizontal, style: .cards)
+        XCTAssertEqual(hSize, PaneLayoutGeometry.cardInterior(size: hRects.second.size, style: .cards).terminal.size)
+
+        let vSize = PaneLayoutGeometry.splitNewLeafTerminalSize(
+            splitting: existing,
+            in: tree,
+            direction: .vertical,
+            containerBounds: Self.containerBounds,
+            insets: NSEdgeInsetsZero,
+            style: .lines
+        )
+        let vRects = PaneLayoutGeometry.splitRects(in: Self.containerBounds, ratio: 0.5, direction: .vertical, style: .lines)
+        XCTAssertEqual(vSize, vRects.second.size)
+
+        XCTAssertNil(PaneLayoutGeometry.splitNewLeafTerminalSize(
+            splitting: UUID(),
+            in: tree,
+            direction: .horizontal,
+            containerBounds: Self.containerBounds,
+            insets: NSEdgeInsetsZero,
+            style: .lines
+        ))
+    }
 }

@@ -104,8 +104,9 @@ final class SurfaceRegistry {
 
     // MARK: - Surface Lifecycle
 
-    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s) -> UUID? {
-        let surfaceView = SurfaceView(frame: .zero)
+    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s, initialSize: NSSize? = nil) -> UUID? {
+        let initialFrame = initialSize.map { NSRect(origin: .zero, size: $0) } ?? .zero
+        let surfaceView = SurfaceView(frame: initialFrame)
         surfaceView.wantsLayer = true
         _ = surfaceView.layer
 
@@ -135,15 +136,15 @@ final class SurfaceRegistry {
         return id
     }
 
-    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?) -> UUID? {
+    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, initialSize: NSSize? = nil) -> UUID? {
         if let pwd {
             return pwd.withCString { cStr in
                 var mutableConfig = config
                 mutableConfig.working_directory = cStr
-                return createSurface(app: app, config: mutableConfig)
+                return createSurface(app: app, config: mutableConfig, initialSize: initialSize)
             }
         }
-        return createSurface(app: app, config: config)
+        return createSurface(app: app, config: config, initialSize: initialSize)
     }
 
     /// Persistent-session variant: sets `config.command` (in addition to
@@ -160,19 +161,19 @@ final class SurfaceRegistry {
     /// embedded.zig: the command slice is copied into the surface's own
     /// config before `Options.command` goes out of scope), matching the
     /// `pwd`-only variant's `withCString` nesting above.
-    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?) -> UUID? {
+    func createSurface(app: ghostty_app_t, config: ghostty_surface_config_s, pwd: String?, command: String?, initialSize: NSSize? = nil) -> UUID? {
         guard let command else {
-            return createSurface(app: app, config: config, pwd: pwd)
+            return createSurface(app: app, config: config, pwd: pwd, initialSize: initialSize)
         }
         return command.withCString { cmdCStr in
             var mutableConfig = config
             mutableConfig.command = cmdCStr
             guard let pwd else {
-                return createSurface(app: app, config: mutableConfig)
+                return createSurface(app: app, config: mutableConfig, initialSize: initialSize)
             }
             return pwd.withCString { pwdCStr in
                 mutableConfig.working_directory = pwdCStr
-                return createSurface(app: app, config: mutableConfig)
+                return createSurface(app: app, config: mutableConfig, initialSize: initialSize)
             }
         }
     }
