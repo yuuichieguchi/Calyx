@@ -29,7 +29,7 @@ Calyx requires macOS 26 Tahoe or later on Apple Silicon (arm64 only). Direct dow
 
 ## Supported agents
 
-Claude Code, Codex, OpenCode, Hermes, Grok, pi, and MomongaCode 0.5.0 or later. Turn on Settings -> Agents -> **Enable AI Agent IPC**, and Calyx sets up every installed agent for you. What each agent supports is described in [AI agent integration](https://help.getcalyx.app/usage/ai-agents/).
+Claude Code, Codex, OpenCode, Hermes, Grok, pi, MomongaCode 0.5.0 or later, and Google Antigravity. Turn on Settings -> Agents -> **Enable AI Agent IPC**, and Calyx sets up every installed agent for you. What each agent supports is described in [AI agent integration](https://help.getcalyx.app/usage/ai-agents/).
 
 ## Features
 
