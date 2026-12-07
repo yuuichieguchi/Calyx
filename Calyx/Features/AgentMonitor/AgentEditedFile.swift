@@ -32,6 +32,8 @@ import Foundation
 enum AgentEditedFileExtractor {
 
     private static let filePathToolNames: Set<String> = ["Write", "Edit", "MultiEdit"]
+    /// Google Antigravity's file-writing tools, keyed by `Path`.
+    private static let antigravityWriteToolNames: Set<String> = ["write_file", "edit_file"]
     private static let notebookToolName = "NotebookEdit"
     private static let applyPatchToolName = "apply_patch"
 
@@ -45,6 +47,9 @@ enum AgentEditedFileExtractor {
     static func paths(toolName: String, toolInput: [String: Any]) -> [String] {
         if filePathToolNames.contains(toolName) {
             return nonEmptyString(toolInput["file_path"]).map { [$0] } ?? []
+        }
+        if antigravityWriteToolNames.contains(toolName) {
+            return (nonEmptyString(toolInput["Path"]) ?? nonEmptyString(toolInput["file_path"])).map { [$0] } ?? []
         }
         if toolName == notebookToolName {
             return nonEmptyString(toolInput["notebook_path"]).map { [$0] } ?? []

@@ -350,7 +350,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .failed(NSError(domain: "test", code: 8, userInfo: [NSLocalizedDescriptionKey: "boom"])),
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, ["Grok hooks: boom"],
@@ -365,7 +366,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .success,
             pi: .success,
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(result.issueMessages, [], "A clean install raises no banner")
@@ -386,7 +388,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .failed(NSError(domain: "test", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"])),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(failed.issueMessages, ["pi extension: boom"],
@@ -398,7 +401,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .success,
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertEqual(clean.issueMessages, [],
@@ -416,7 +420,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .success,
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded,
@@ -431,7 +436,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Claude Code hooks succeeded")
@@ -444,7 +450,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Codex hooks succeeded")
@@ -457,7 +464,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .success,
             grok: .skipped(reason: "not installed"),
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only the OpenCode plugin succeeded")
@@ -470,7 +478,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .success,
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertTrue(result.anySucceeded, "anySucceeded must return true when only Grok hooks succeeded")
@@ -483,7 +492,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .skipped(reason: "not installed"),
             grok: .skipped(reason: "not installed"),
             pi: .skipped(reason: "not installed"),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertFalse(result.anySucceeded, "anySucceeded must return false when every axis, pi included, is skipped")
@@ -496,7 +506,8 @@ final class IPCConfigManagerTests: XCTestCase {
             openCode: .failed(NSError(domain: "test", code: 28)),
             grok: .skipped(reason: "not installed"),
             pi: .failed(NSError(domain: "test", code: 29)),
-            momonga: .skipped(reason: "not installed")
+            momonga: .skipped(reason: "not installed"),
+            antigravity: .skipped(reason: "not installed")
         )
 
         XCTAssertFalse(result.anySucceeded,
@@ -570,7 +581,22 @@ final class IPCConfigManagerTests: XCTestCase {
     func test_hooksResultAxes_endWithMomongaCodeHooks() {
         XCTAssertEqual(hooksResult().axes.map(\.name), [
             "Claude Code hooks", "Codex hooks", "OpenCode plugin", "Grok hooks", "pi extension", "MomongaCode hooks",
+            "Antigravity hooks",
         ])
+    }
+
+    func test_hooksIssueMessages_antigravityFailure_isLabelledAntigravityHooks() {
+        let result = hooksResult(antigravity: .failed(NSError(domain: "test", code: 42, userInfo: [NSLocalizedDescriptionKey: "boom"])))
+
+        XCTAssertEqual(result.issueMessages, ["Antigravity hooks: boom"])
+    }
+
+    func test_hooksAnySucceeded_onlyAntigravity_isTrue() {
+        XCTAssertTrue(hooksResult(antigravity: .success).anySucceeded)
+    }
+
+    func test_hooksResultAxes_lastAxisIsAntigravityHooks() {
+        XCTAssertEqual(hooksResult().axes.last?.name, "Antigravity hooks")
     }
 
     func test_hooksAnySucceeded_onlyMomonga_isTrue() {

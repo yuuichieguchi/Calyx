@@ -120,6 +120,29 @@ enum AgentToolPaths {
         momongaConfigDirectory(testRoot: CalyxPathRoot.testRoot)
     }
 
+    // MARK: - Antigravity
+
+    /// Google Antigravity CLI's config root: `~/.gemini/antigravity-cli`.
+    /// The path reaches down to `antigravity-cli` rather than stopping at
+    /// `~/.gemini` so a plain `~/.gemini` (Gemini CLI) is not read as an
+    /// installed Antigravity.
+    static func antigravityConfigDirectory(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.gemini/antigravity-cli"
+    }
+
+    static var antigravityConfigDirectory: String {
+        antigravityConfigDirectory(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// Antigravity's global hook file: `~/.gemini/config/hooks.json`.
+    static func antigravityHooksPath(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.gemini/config/hooks.json"
+    }
+
+    static var antigravityHooksPath: String {
+        antigravityHooksPath(testRoot: CalyxPathRoot.testRoot)
+    }
+
     // MARK: - Hermes
 
     /// Hermes's config root: `~/.hermes`.

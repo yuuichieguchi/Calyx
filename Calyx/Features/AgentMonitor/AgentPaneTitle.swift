@@ -10,6 +10,7 @@ enum AgentPaneTitle {
         title.localizedCaseInsensitiveContains(AgentEntry.openCodeKind) ||
         title.localizedCaseInsensitiveContains("hermes") ||
         title.localizedCaseInsensitiveContains(AgentEntry.grokKind) ||
+        title.localizedCaseInsensitiveContains(AgentEntry.antigravityKind) ||
         title.utf8.reversed().starts(with: momongaTitleSuffix.utf8.reversed())
     }
 }

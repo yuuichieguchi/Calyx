@@ -105,6 +105,11 @@ enum AgentToolSummary {
             return (toolInput["notebook_path"] as? String) ?? fallback()
         case "WebFetch":
             return (toolInput["url"] as? String) ?? fallback()
+        case "run_command":
+            // Google Antigravity's shell tool.
+            return (toolInput["CommandLine"] as? String) ?? (toolInput["command"] as? String) ?? fallback()
+        case "read_file", "write_file", "edit_file", "view_file":
+            return (toolInput["Path"] as? String) ?? (toolInput["file_path"] as? String) ?? fallback()
         default:
             return fallback()
         }

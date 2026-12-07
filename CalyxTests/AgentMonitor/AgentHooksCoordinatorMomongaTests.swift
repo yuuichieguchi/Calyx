@@ -32,6 +32,7 @@ final class AgentHooksCoordinatorMomongaTests: XCTestCase {
             AgentToolPaths.codexConfigDirectory, AgentToolPaths.grokConfigDirectory,
             AgentToolPaths.openCodeConfigDirectory, AgentToolPaths.piConfigDirectory,
             agentScriptPath!, approvalScriptPath!, wakeScriptPath!,
+            AgentToolPaths.antigravityConfigDirectory, AgentToolPaths.antigravityHooksPath,
         ]
         for path in ownedPaths where !path.hasPrefix(root + "/") {
             throw UnsafeEnvironment(description: "\(path) does not lie beneath the test root \(root)")

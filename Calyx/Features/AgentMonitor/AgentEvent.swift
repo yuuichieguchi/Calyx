@@ -95,6 +95,7 @@ extension AgentEntry {
         // pi's product name is lowercase.
         case Self.piKind: return "pi"
         case Self.momongaKind: return "MomongaCode"
+        case Self.antigravityKind: return "Antigravity"
         default: return kind
         }
     }
@@ -124,6 +125,9 @@ extension AgentEntry {
     /// constant, so it cannot reference this constant directly.
     static let piKind = "pi"
     static let momongaKind = "momonga"
+    /// Google Antigravity's (`agy`) `kind`: `AntigravityHooksConfigManager`'s
+    /// installed `command` argument resolves to this.
+    static let antigravityKind = "antigravity"
 }
 
 // MARK: - AgentEvent
@@ -236,6 +240,10 @@ struct AgentEvent: Sendable, Equatable {
             return nil
         }
         if object["hook_event_name"] == nil, object["hookEventName"] != nil {
+            guard let rawEventName = object["hookEventName"] as? String else { return nil }
+            if isAntigravityShaped(object: object, rawEventName: rawEventName) {
+                return decodeAntigravityShaped(object: object, rawEventName: rawEventName)
+            }
             return decodeGrokShaped(object: object)
         }
         guard let hookEventName = object["hook_event_name"] as? String else {
@@ -411,6 +419,76 @@ struct AgentEvent: Sendable, Equatable {
         case "notification":
             return (object["notificationType"] as? String) == grokPermissionNotificationType
                 ? "PermissionRequest" : "Notification"
+        default:
+            return rawEventName
+        }
+    }
+
+    // MARK: Antigravity
+
+    /// The event names Google Antigravity's `hooks.json` knows. Grok's
+    /// event values are snake_case, so none of these ever collides with a
+    /// Grok payload.
+    private static let antigravityEventNames: Set<String> = [
+        "SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop",
+    ]
+
+    /// Whether a camelCase-envelope payload is Antigravity's rather than
+    /// Grok's. Antigravity carries PascalCase event values and
+    /// `conversationId` / `toolCall`, where Grok carries snake_case event
+    /// values and `sessionId` / `toolName` / `toolInput`.
+    private static func isAntigravityShaped(object: [String: Any], rawEventName: String) -> Bool {
+        antigravityEventNames.contains(rawEventName)
+            || object["conversationId"] != nil
+            || object["toolCall"] is [String: Any]
+    }
+
+    /// Decodes Antigravity's protojson envelope: `conversationId` is the
+    /// session, `toolCall.{name,args}` the tool, `workspacePaths` the
+    /// cwd fallback. No `ipcSelfPeerID` and no subagent identity are
+    /// extracted: Antigravity's hooks carry neither.
+    private static func decodeAntigravityShaped(object: [String: Any], rawEventName: String) -> AgentEvent {
+        let mappedEventName = antigravityEventName(rawEventName, object: object)
+        let toolCall = object["toolCall"] as? [String: Any]
+        let toolName = nonEmptyString(toolCall?["name"])
+        let toolArgs = toolCall?["args"]
+        let cwd = nonEmptyString(object["cwd"])
+            ?? (object["workspacePaths"] as? [String])?.first(where: { !$0.isEmpty })
+        return AgentEvent(
+            hookEventName: mappedEventName,
+            sessionID: nonEmptyString(object["conversationId"]),
+            cwd: cwd,
+            message: nil,
+            ipcSelfPeerID: nil,
+            agentID: nil,
+            agentType: nil,
+            toolName: toolName,
+            toolSummary: toolSummary(toolName: toolName, toolInput: toolArgs),
+            editedFilePaths: editedFilePaths(hookEventName: mappedEventName, toolName: toolName, toolInput: toolArgs)
+        )
+    }
+
+    /// Maps an Antigravity event onto the vocabulary
+    /// `AgentStateResolver.resultingState` reads. An unknown name is
+    /// passed through verbatim so the registry ignores it.
+    private static func antigravityEventName(_ rawEventName: String, object: [String: Any]) -> String {
+        switch rawEventName {
+        case "SessionStart":
+            return "SessionStart"
+        case "PreInvocation":
+            return "UserPromptSubmit"
+        case "PostInvocation":
+            return "PostToolUse"
+        case "PreToolUse":
+            return "PreToolUse"
+        case "PostToolUse":
+            return nonEmptyString(object["error"]) != nil ? "PostToolUseFailure" : "PostToolUse"
+        case "Stop":
+            switch object["terminationReason"] as? String {
+            case "ERROR": return "StopFailure"
+            case "USER_CANCELED": return "StopCancelled"
+            default: return "Stop"
+            }
         default:
             return rawEventName
         }
