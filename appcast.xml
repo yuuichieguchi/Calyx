@@ -3,13 +3,13 @@
     <channel>
         <title>Calyx</title>
         <item>
-            <title>0.51.0</title>
-            <pubDate>Tue, 01 Dec 2026 00:31:12 +0900</pubDate>
-            <sparkle:version>88</sparkle:version>
-            <sparkle:shortVersionString>0.51.0</sparkle:shortVersionString>
+            <title>0.52.0</title>
+            <pubDate>Tue, 08 Dec 2026 00:36:40 +0900</pubDate>
+            <sparkle:version>89</sparkle:version>
+            <sparkle:shortVersionString>0.52.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/yuuichieguchi/Calyx/releases/download/v0.51.0/Calyx.zip" length="22408492" type="application/octet-stream" sparkle:edSignature="oWAtVEj29+PwUhad1pAwH6dLju2iR13FMhs1cnhDm0xk7+XLGezgN6jQ4IHvBNfxcm0Z8MdzsCQMgX6UEapiDw=="/>
+            <enclosure url="https://github.com/yuuichieguchi/Calyx/releases/download/v0.52.0/Calyx.zip" length="22418046" type="application/octet-stream" sparkle:edSignature="34+yh/bACj2RZs+Ao/FKgvaxLHZmFY3Tu1+R4xbIR1TQKHRxCp9akSm55XsmixT+J3aUpZ/pj79MhSWOBJCBAw=="/>
         </item>
     </channel>
 </rss>
