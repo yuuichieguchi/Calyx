@@ -1243,20 +1243,61 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         surfaceID.flatMap { SurfacePropertyStore.shared.cwd(for: $0) } ?? tab?.pwd
     }
 
-    /// The established grid of the currently focused terminal pane. A new
-    /// full-size tab or group uses the same viewport, or a larger one when
-    /// the focused pane is split, so this is a safe initial grid for the new
-    /// shell. Without it, embedded Ghostty starts the command at its fixed
-    /// 800x600 bootstrap grid and resizes only after AppKit installs the view.
-    private func focusedTerminalGridSize() -> SessionInitialGridSize? {
+    /// The grid a new full-width tab or group will have, to hand the new
+    /// shell as its initial size. The focused pane's established grid is
+    /// the right answer when its tab is not split. When it is split, that
+    /// grid is only one pane's share of the window, and a shell started
+    /// at it would keep the narrower width (the new view is already at its
+    /// final size, so no later resize corrects it), so the grid is
+    /// re-derived for the full-width target from the focused pane's cell
+    /// size and padding.
+    private func expectedSingleTerminalGridSize(targetSize: NSSize?, scaleFactor: CGFloat) -> SessionInitialGridSize? {
         guard let tab = activeTab,
               let surfaceID = tab.splitTree.focusedLeafID,
               let surface = tab.registry.controller(for: surfaceID)?.surface else {
             return nil
         }
-        let size = GhosttyFFI.surfaceSize(surface)
+        return Self.estimatedSingleTerminalGridSize(
+            focusedSurfaceSize: GhosttyFFI.surfaceSize(surface),
+            isFocusedTabSplit: tab.splitTree.allLeafIDs().count > 1,
+            targetSize: targetSize,
+            scaleFactor: scaleFactor
+        )
+    }
+
+    /// Pure core of `expectedSingleTerminalGridSize(targetSize:scaleFactor:)`.
+    /// `targetSize` is in points, `scaleFactor` converts it to the pixels
+    /// `focusedSurfaceSize` is measured in.
+    static func estimatedSingleTerminalGridSize(
+        focusedSurfaceSize size: ghostty_surface_size_s,
+        isFocusedTabSplit: Bool,
+        targetSize: NSSize?,
+        scaleFactor: CGFloat
+    ) -> SessionInitialGridSize? {
         guard size.columns > 0, size.rows > 0 else { return nil }
-        return SessionInitialGridSize(columns: size.columns, rows: size.rows)
+        guard isFocusedTabSplit,
+              let targetSize,
+              targetSize.width.isFinite, targetSize.height.isFinite,
+              targetSize.width > 0, targetSize.height > 0,
+              scaleFactor.isFinite, scaleFactor > 0,
+              size.cell_width_px > 0, size.cell_height_px > 0 else {
+            return SessionInitialGridSize(columns: size.columns, rows: size.rows)
+        }
+
+        let targetWidthPx = UInt32((targetSize.width * scaleFactor).rounded(.down))
+        let targetHeightPx = UInt32((targetSize.height * scaleFactor).rounded(.down))
+        // Padding the surface keeps around its grid (pixels not covered by
+        // whole cells), assumed the same for the new surface.
+        let usedWidthPx = UInt32(size.columns) * size.cell_width_px
+        let usedHeightPx = UInt32(size.rows) * size.cell_height_px
+        let extraWidthPx = size.width_px > usedWidthPx ? size.width_px - usedWidthPx : 0
+        let extraHeightPx = size.height_px > usedHeightPx ? size.height_px - usedHeightPx : 0
+        let usableWidthPx = targetWidthPx > extraWidthPx ? targetWidthPx - extraWidthPx : targetWidthPx
+        let usableHeightPx = targetHeightPx > extraHeightPx ? targetHeightPx - extraHeightPx : targetHeightPx
+
+        let columns = max(1, min(UInt32(UInt16.max), usableWidthPx / size.cell_width_px))
+        let rows = max(1, min(UInt32(UInt16.max), usableHeightPx / size.cell_height_px))
+        return SessionInitialGridSize(columns: UInt16(columns), rows: UInt16(rows))
     }
 
     /// Applies `SessionSpawnPlanner`'s decision for a freshly-created
@@ -2110,7 +2151,11 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         guard let window = self.window, let group = windowSession.activeGroup else { return nil }
 
         let tab = Tab()
-        let initialGridSize = focusedTerminalGridSize()
+        let targetSize = expectedSingleTerminalSize()
+        let initialGridSize = expectedSingleTerminalGridSize(
+            targetSize: targetSize,
+            scaleFactor: window.backingScaleFactor
+        )
 
         var config: ghostty_surface_config_s
         if let inherited = inheritedConfig as? ghostty_surface_config_s {
@@ -2126,7 +2171,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             sessionFallbackCwd: livePaneCwd(of: activeTab?.splitTree.focusedLeafID, in: activeTab),
             origin: .tab, host: host, initialGridSize: initialGridSize,
             spawnArgv: spawnArgv,
-            initialSize: expectedSingleTerminalSize()
+            initialSize: targetSize
         ) else {
             logger.error("Failed to create surface for new tab")
             return nil
@@ -2582,7 +2627,11 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         guard let window = self.window else { return }
 
         let tab = Tab()
-        let initialGridSize = focusedTerminalGridSize()
+        let targetSize = expectedSingleTerminalSize()
+        let initialGridSize = expectedSingleTerminalGridSize(
+            targetSize: targetSize,
+            scaleFactor: window.backingScaleFactor
+        )
 
         var config = GhosttyFFI.surfaceConfigNew()
         config.scale_factor = Double(window.backingScaleFactor)
@@ -2593,7 +2642,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             sessionFallbackCwd: livePaneCwd(of: activeTab?.splitTree.focusedLeafID, in: activeTab),
             origin: .tab,
             initialGridSize: initialGridSize,
-            initialSize: expectedSingleTerminalSize()
+            initialSize: targetSize
         ) else {
             logger.error("Failed to create surface for new group")
             return
