@@ -55,6 +55,20 @@ impl Terminal {
         VtError::from_code(rc, "Terminal::resize")
     }
 
+    /// Drops every piece of state owned by the process that produced the
+    /// fed bytes (terminal modes, the alternate screen, colors, title,
+    /// working directory, the open parser sequence, ...) and keeps what
+    /// the user sees: the primary screen's rows, scrollback and cursor.
+    ///
+    /// For seeding a fresh terminal from a dead process's output: a new
+    /// process will own the PTY, and modes the old one never turned off
+    /// must not reach its client. A terminal that was never fed stays
+    /// never-fed (its replay stays empty).
+    pub fn reset_for_new_process(&mut self) -> Result<(), VtError> {
+        let rc = unsafe { vt_sys::gvt_terminal_reset_for_new_process(self.handle) };
+        VtError::from_code(rc, "Terminal::reset_for_new_process")
+    }
+
     /// Renders a byte sequence that reconstructs this terminal's current
     /// state (screen + scrollback + modes + cursor) when fed into a
     /// blank terminal of the same size. Non-destructive: may be called
