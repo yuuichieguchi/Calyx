@@ -78,7 +78,7 @@ pub fn run(
     }
 
     let notifier = SecureInputNotifier::from_env(&args.id, |k| std::env::var(k).ok());
-    bridge(client.stream, notifier)
+    bridge(client.stream, notifier, (cols, rows))
 }
 
 /// Runs the attached bridge until the session exits (0) or the
@@ -87,6 +87,7 @@ pub fn run(
 fn bridge(
     stream: UnixStream,
     mut notifier: Option<SecureInputNotifier>,
+    attached_size: (u16, u16),
 ) -> Result<u8, CommandError> {
     // From here on the stream carries bulk traffic with no
     // request/reply rhythm; reads block until the session ends.
@@ -121,6 +122,21 @@ fn bridge(
     // exit 2. Both arrive via the async-signal-safe self-pipe so the
     // handlers themselves stay minimal.
     if let Ok(signal_rx) = install_signal_pipe() {
+        // The session was created (or attached) at `attached_size`, which
+        // an explicit `--initial-cols/--initial-rows` may have set to
+        // something other than this tty's real size, and a SIGWINCH that
+        // fired before the handler above was armed is lost. Neither
+        // produces another SIGWINCH, so reconcile once now; without this
+        // the shell keeps a stale width until the window is next resized.
+        if let Some(actual) = tty_size().filter(|actual| *actual != attached_size) {
+            if let Ok(payload) = encode_control(&ControlMsg::Resize {
+                cols: actual.0,
+                rows: actual.1,
+            }) {
+                let mut w = writer.lock().unwrap_or_else(|p| p.into_inner());
+                let _ = w.write_frame(FrameType::Control, &payload);
+            }
+        }
         let writer = Arc::clone(&writer);
         thread::spawn(move || {
             let mut byte = [0u8; 1];
