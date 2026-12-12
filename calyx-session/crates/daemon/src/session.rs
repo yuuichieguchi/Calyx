@@ -696,6 +696,19 @@ fn session_thread(ctx: SessionThread) {
                     if let Err(e) = terminal.feed(&bytes) {
                         eprintln!("calyx-sessiond: seeding persisted history failed for {id}: {e}");
                     }
+                    // The dead process never got to turn off whatever it
+                    // had on (mouse tracking, focus and color-scheme
+                    // reports, the alternate screen, ...), and a brand-new
+                    // process owns this PTY now: a Replay carrying those
+                    // modes would make its client feed the reports to a
+                    // plain shell as typed input. Keep only the content
+                    // and cursor. Runs even after a failed feed: modes
+                    // set before the failure are still in the terminal.
+                    if let Err(e) = terminal.reset_for_new_process() {
+                        eprintln!(
+                            "calyx-sessiond: resetting seeded terminal state failed for {id}: {e}"
+                        );
+                    }
                     if let Err(e) = history::HistoryWriter::remove_all(&state_dir, &id) {
                         eprintln!(
                             "calyx-sessiond: resetting persisted history failed for {id}: {e}"

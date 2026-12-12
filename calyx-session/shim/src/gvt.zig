@@ -452,6 +452,92 @@ pub export fn gvt_terminal_resize(
     return 0;
 }
 
+/// Drops every piece of state that belongs to the process that produced
+/// the fed bytes, keeping only what the user sees: the primary screen's
+/// rows, scrollback and cursor position.
+///
+/// The crash-restore seed feeds a dead process's raw output into a fresh
+/// terminal, and a brand-new process will own the PTY from here on. Modes
+/// the dead process turned on and never got to turn off (mouse tracking,
+/// focus and color-scheme reports, bracketed paste, the alternate screen,
+/// kitty keyboard flags, ...) must not reach that process's client, or the
+/// shell would receive the reports as typed input.
+///
+/// Mirrors `Terminal.fullReset` except that the primary screen's content
+/// and cursor survive. Leaves `fed` untouched: an empty seed keeps the
+/// terminal never-fed (empty Replay).
+pub export fn gvt_terminal_reset_for_new_process(t: ?*anyopaque) callconv(.c) i32 {
+    const self = fromHandle(t) orelse return err_invalid;
+    const term = &self.terminal;
+
+    // Leave the alternate screen and drop it. The cursor the primary
+    // screen already holds stays where the feed left it.
+    term.screens.switchTo(.primary);
+    term.screens.remove(term.screens.active.alloc, .alternate);
+
+    // Modes (and XTSAVE slots) and terminal flags. `visible` and
+    // `resize_pull_scrollback` are view/PTY configuration, not program
+    // state, so they survive a reset just as in `fullReset`.
+    term.modes.reset();
+    term.flags = .{
+        .visible = term.flags.visible,
+        .resize_pull_scrollback = term.flags.resize_pull_scrollback,
+        .xt_checksum = term.default_xt_checksum,
+    };
+
+    term.tabstops.reset(8);
+    term.scrolling_region = .{
+        .top = 0,
+        .bottom = term.rows - 1,
+        .left = 0,
+        .right = term.cols - 1,
+    };
+    term.previous_char = null;
+    term.title.clearRetainingCapacity();
+    term.pwd.clearRetainingCapacity();
+    term.glyph_glossary.clearAndFree(term.gpa());
+    if (term.kitty_dnd) |dnd| {
+        dnd.destroy(term.gpa());
+        term.kitty_dnd = null;
+    }
+    term.status_display = .main;
+    // After `modes.reset()`: it also settles the blinking mode.
+    term.setCursorStyle(.default);
+    term.mouse_shape = .text;
+    term.colors.palette.resetAll();
+    term.colors.foreground.override = null;
+    term.colors.background.override = null;
+    term.colors.cursor.override = null;
+
+    const screen = term.screens.active;
+    screen.endHyperlink();
+    screen.cursor.style = .{};
+    screen.manualStyleUpdate() catch unreachable;
+    screen.cursor.protected = false;
+    screen.cursor.pending_wrap = false;
+    screen.cursor.semantic_content = .output;
+    screen.cursor.semantic_content_clear_eol = false;
+    screen.protected_mode = .off;
+    screen.saved_cursor = null;
+    screen.charset = .{};
+    screen.kitty_keyboard = .{};
+    screen.semantic_prompt = .disabled;
+    screen.clearSelection();
+
+    // A history file cut mid-sequence (kill -9, rotation) leaves the
+    // parser inside an escape sequence that would swallow the new
+    // process's first output. A fresh stream starts in the ground state.
+    self.stream.deinit();
+    self.stream = .init(.{
+        .allocator = alloc,
+        .handler = .{
+            .inner = .init(&self.terminal),
+            .owner = self,
+        },
+    });
+    return 0;
+}
+
 /// Re-attach replay sequence (rebuilds this terminal's state on a blank
 /// same-sized terminal). Buffer ownership passes to the caller, who must
 /// release it via `gvt_buffer_free`.
@@ -1118,4 +1204,138 @@ test "replay carries the primary prompt state underneath the alt screen" {
 /// `rgb:` syntax; widen an 8-bit channel by bit replication.
 fn scale16(channel: u8) u16 {
     return @as(u16, channel) * 0x101;
+}
+
+/// Every state a program can leave behind that the replay would hand to
+/// a brand-new process: mouse, focus, color-scheme and paste reporting,
+/// hidden cursor, application keys, kitty keyboard flags, modifyOtherKeys,
+/// scroll margins, tab stops, palette and dynamic colors, title, pwd, an
+/// open hyperlink, a colored pen, an OSC 133 prompt, a saved cursor.
+const leftover_state = "\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2031h\x1b[?2004h" ++
+    "\x1b[?25l\x1b[?1h\x1b[>1u\x1b[>4;2m\x1b[?7l\x1b[?2027h" ++
+    "\x1b]4;1;rgb:12/34/56\x1b\\\x1b]10;rgb:01/02/03\x1b\\\x1b]11;rgb:04/05/06\x1b\\" ++
+    "\x1b]2;old title\x1b\\\x1b]7;file://host/old\x1b\\" ++
+    "\x1b[1;31m\x1b]8;;https://example.com\x1b\\\x1b[3g\x1b[5G\x1bH\x1b[2;20r" ++
+    "\x1b]133;A\x1b\\\x1b]133;B\x1b\\\x1b7\x1b[?1000h";
+
+fn resetOwned(handle: ?*anyopaque) !void {
+    try std.testing.expectEqual(@as(i32, 0), gvt_terminal_reset_for_new_process(handle));
+}
+
+test "reset for a new process drops leftover modes and keeps content and cursor" {
+    const dirty = try daemonFedWith(leftover_state ++ "\x1b[0m\x1b]8;;\x1b\\hello\r\nworld");
+    defer gvt_terminal_free(dirty);
+    const clean = try daemonFedWith("hello\r\nworld");
+    defer gvt_terminal_free(clean);
+
+    try resetOwned(dirty);
+
+    const dirty_replay = try replayOwned(dirty);
+    defer std.testing.allocator.free(dirty_replay);
+    const clean_replay = try replayOwned(clean);
+    defer std.testing.allocator.free(clean_replay);
+    try std.testing.expectEqualStrings(clean_replay, dirty_replay);
+
+    const d = fromHandle(dirty).?;
+    const c = fromHandle(clean).?;
+    try std.testing.expectEqual(c.terminal.screens.active.cursor.x, d.terminal.screens.active.cursor.x);
+    try std.testing.expectEqual(c.terminal.screens.active.cursor.y, d.terminal.screens.active.cursor.y);
+    try std.testing.expect(d.terminal.flags.mouse_event == .none);
+    try std.testing.expect(!d.terminal.flags.modify_other_keys_2);
+}
+
+test "reset for a new process restores every mode to its default" {
+    // Every mode in the table, flipped away from its default and saved
+    // (XTSAVE), so a mode a ghostty update adds is covered without
+    // anyone remembering to list it.
+    const dirty = try daemonFedWith("content");
+    defer gvt_terminal_free(dirty);
+    const term = &fromHandle(dirty).?.terminal;
+    const mode_info = @typeInfo(vt.Mode).@"enum";
+    inline for (mode_info.field_values) |field_value| {
+        const mode: vt.Mode = @enumFromInt(field_value);
+        term.modes.set(mode, !term.modes.getDefault(mode));
+        term.modes.save(mode);
+    }
+
+    try resetOwned(dirty);
+
+    inline for (mode_info.field_names, mode_info.field_values) |field_name, field_value| {
+        const mode: vt.Mode = @enumFromInt(field_value);
+        std.testing.expectEqual(term.modes.getDefault(mode), term.modes.get(mode)) catch |err| {
+            std.debug.print("mode {s} not back at its default\n", .{field_name});
+            return err;
+        };
+    }
+    try std.testing.expect(std.meta.eql(term.modes.saved, .{}));
+
+    const replay = try replayOwned(dirty);
+    defer std.testing.allocator.free(replay);
+    const clean = try daemonFedWith("content");
+    defer gvt_terminal_free(clean);
+    const clean_replay = try replayOwned(clean);
+    defer std.testing.allocator.free(clean_replay);
+    try std.testing.expectEqualStrings(clean_replay, replay);
+}
+
+test "reset for a new process leaves the alternate screen and keeps the primary content" {
+    inline for (.{ "\x1b[?47h", "\x1b[?1047h", "\x1b[?1049h" }) |enter| {
+        const handle = try daemonFedWith(
+            "shell history\r\n" ++ enter ++ "\x1b[2J\x1b[HFULLSCREEN_TUI\x1b[?1003h",
+        );
+        defer gvt_terminal_free(handle);
+        const self = fromHandle(handle).?;
+        try std.testing.expect(self.terminal.screens.active_key == .alternate);
+        const primary_cursor = self.terminal.screens.get(.primary).?.cursor;
+
+        try resetOwned(handle);
+
+        try std.testing.expect(self.terminal.screens.active_key == .primary);
+        try std.testing.expect(self.terminal.screens.get(.alternate) == null);
+        try std.testing.expectEqual(primary_cursor.x, self.terminal.screens.active.cursor.x);
+        try std.testing.expectEqual(primary_cursor.y, self.terminal.screens.active.cursor.y);
+
+        const replay = try replayOwned(handle);
+        defer std.testing.allocator.free(replay);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "?47h") == null);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "?1047h") == null);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "?1049h") == null);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "?1003h") == null);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "FULLSCREEN_TUI") == null);
+        try std.testing.expect(std.mem.indexOf(u8, replay, "shell history") != null);
+    }
+}
+
+test "reset for a new process drops a half-parsed escape sequence" {
+    inline for (.{ "\x1b]2;cut", "\x1b[?1003", "\x1bP1$r", "\x1b_Gi=1" }) |tail| {
+        const handle = try daemonFedWith("before\r\n" ++ tail);
+        defer gvt_terminal_free(handle);
+        try resetOwned(handle);
+        try feedAll(handle, "after");
+
+        var ptr: ?[*]u8 = null;
+        var len: usize = 0;
+        try std.testing.expectEqual(@as(i32, 0), gvt_dump_text(handle, &ptr, &len));
+        defer gvt_buffer_free(ptr, len);
+        try std.testing.expectEqualStrings("before\nafter", ptr.?[0..len]);
+    }
+}
+
+test "reset for a new process keeps a never-fed terminal never-fed" {
+    const handle = gvt_terminal_new(80, 24, 65536);
+    try std.testing.expect(handle != null);
+    defer gvt_terminal_free(handle);
+    try feedAll(handle, "");
+    try resetOwned(handle);
+
+    var ptr: ?[*]u8 = null;
+    var len: usize = 0;
+    try std.testing.expectEqual(@as(i32, 0), gvt_render_replay(handle, &ptr, &len));
+    defer gvt_buffer_free(ptr, len);
+    try std.testing.expectEqual(@as(usize, 0), len);
+    try std.testing.expect(ptr == null);
+}
+
+test "reset for a new process rejects a null handle" {
+    try std.testing.expectEqual(err_invalid, gvt_terminal_reset_for_new_process(null));
 }

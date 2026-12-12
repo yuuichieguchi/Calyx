@@ -64,13 +64,19 @@ fn spec(id: &str, argv: Vec<&str>) -> SessionSpec {
 /// just-written history file, the opposite of what a real crash leaves
 /// behind.
 fn precrash_session(id: &str) -> common::ScratchDaemon {
+    precrash_session_emitting(id, "")
+}
+
+/// `precrash_session`, with `prefix` (`printf` format text) written by
+/// the pre-crash program ahead of the marker.
+fn precrash_session_emitting(id: &str, prefix: &str) -> common::ScratchDaemon {
     let daemon1 = common::ScratchDaemon::spawn_with_history_enabled();
 
     let stream1 = daemon1
         .connect()
         .expect("connect to first daemon generation");
     common::hello(&stream1);
-    let printf_cmd = format!("printf '{PRECRASH_MARKER}\\n'; cat");
+    let printf_cmd = format!("printf '{prefix}{PRECRASH_MARKER}\\n'; cat");
     let reply = common::roundtrip(
         &stream1,
         &ControlMsg::Attach {
@@ -380,5 +386,106 @@ fn session_recreated_after_a_crash_keeps_appending_history_despite_the_new_gener
          leftover file's existence must keep the writer open for this session's whole \
          lifetime, not just seed the initial Replay; on-disk bytes: {:?}",
         String::from_utf8_lossy(&history_bytes)
+    );
+}
+
+/// Runs the crash-restore scenario for a pre-crash program that wrote
+/// `prefix` (`printf` text) before the marker, recreates the session on
+/// a second daemon generation, and returns the first Replay payload the
+/// recreated session hands a client.
+fn replay_after_crash_with_precrash_output(id: &str, prefix: &str) -> String {
+    let daemon1 = precrash_session_emitting(id, prefix);
+
+    let config = daemon::DaemonConfig {
+        runtime_dir: daemon1.runtime_dir.clone(),
+        state_dir: daemon1.state_dir.clone(),
+        history_enabled: false,
+    };
+    let _daemon2 = std::thread::spawn(move || daemon::Daemon::bind(config)?.run_until_idle());
+
+    let stream2 = connect_until_history_flag_is(&daemon1, false);
+    let reply2 = common::roundtrip(
+        &stream2,
+        &ControlMsg::Attach {
+            id: id.to_string(),
+            create: Some(spec(id, vec!["/bin/cat"])),
+            cols: 80,
+            rows: 24,
+        },
+    )
+    .expect("Attach{create} round-trip on second daemon generation");
+    assert!(
+        matches!(reply2, ControlMsg::AttachOk { .. }),
+        "expected AttachOk, got {reply2:?}"
+    );
+
+    let mut reader2 = FrameReader::new(stream2.try_clone().expect("clone for reader"));
+    let replay_frame = reader2.read_frame().expect("read Replay frame");
+    assert_eq!(replay_frame.frame_type, FrameType::Replay);
+    String::from_utf8_lossy(&replay_frame.payload).into_owned()
+}
+
+/// The recreated session runs a brand-new process, so the modes the dead
+/// one left on (it never got to turn them off) must not reach the client:
+/// a shell would otherwise receive mouse and color-scheme reports as
+/// typed input. The pre-crash content is still restored.
+#[test]
+fn session_create_after_a_crash_does_not_restore_the_dead_programs_modes() {
+    // Any-motion mouse + SGR format, focus events, color-scheme reports,
+    // bracketed paste, hidden cursor, application cursor keys, kitty
+    // keyboard flags.
+    let modes = "\\033[?1003h\\033[?1006h\\033[?1004h\\033[?2031h\\033[?2004h\
+                 \\033[?25l\\033[?1h\\033[>1u";
+    let replay =
+        replay_after_crash_with_precrash_output("01J-p6-crash-restore-modes-test", modes);
+
+    assert!(
+        replay.contains(PRECRASH_MARKER),
+        "content must survive; got: {replay:?}"
+    );
+    for leaked in [
+        "\x1b[?1003h",
+        "\x1b[?1006h",
+        "\x1b[?1004h",
+        "\x1b[?2031h",
+        "\x1b[?2004h",
+        "\x1b[?25l",
+        "\x1b[?1h",
+        "\x1b[>1u",
+        "\x1b[=1",
+    ] {
+        assert!(
+            !replay.contains(leaked),
+            "Replay for a recreated session must not carry {leaked:?} from the dead program; \
+             got: {replay:?}"
+        );
+    }
+}
+
+/// A program that died on the alternate screen must not leave the
+/// recreated session's client there either: the shell prompt belongs on
+/// the primary screen.
+#[test]
+fn session_create_after_a_crash_does_not_restore_the_dead_programs_alternate_screen() {
+    let replay = replay_after_crash_with_precrash_output(
+        "01J-p6-crash-restore-altscreen-test",
+        "PRIMARY_SCREEN_TEXT\\n\\033[?1049h\\033[?1003hALT_SCREEN_TUI",
+    );
+
+    assert!(
+        replay.contains("PRIMARY_SCREEN_TEXT"),
+        "primary screen content must survive; got: {replay:?}"
+    );
+    assert!(
+        !replay.contains("\x1b[?1049h"),
+        "alternate screen survived; got: {replay:?}"
+    );
+    assert!(
+        !replay.contains("\x1b[?1003h"),
+        "mouse tracking survived; got: {replay:?}"
+    );
+    assert!(
+        !replay.contains("ALT_SCREEN_TUI"),
+        "alternate screen content survived; got: {replay:?}"
     );
 }

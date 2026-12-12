@@ -22,6 +22,11 @@ unsafe extern "C" {
     /// Returns 0 on success.
     pub fn gvt_terminal_resize(t: *mut c_void, cols: u16, rows: u16) -> i32;
 
+    /// Returns 0 on success. Drops all process-owned state (modes,
+    /// alternate screen, colors, title, parser state, ...) while keeping
+    /// the primary screen's content and cursor.
+    pub fn gvt_terminal_reset_for_new_process(t: *mut c_void) -> i32;
+
     /// Returns 0 on success. On success, `*out_ptr`/`*out_len` describe a
     /// shim-owned buffer that must be released via `gvt_buffer_free`.
     pub fn gvt_render_replay(t: *mut c_void, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32;
