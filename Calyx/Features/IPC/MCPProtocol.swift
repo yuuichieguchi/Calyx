@@ -172,8 +172,8 @@ struct MCPRouter: Sendable {
         MCPCommandLogBridge.tools
     }
 
-    /// Cockpit tool catalogue: pane_list / pane_split / tab_create
-    /// (ungated) plus pane_run / pane_send_keys / palette_execute
+    /// Cockpit tool catalogue: pane_list / pane_split / tab_create / tab_move /
+    /// agent_status (ungated) plus pane_run / pane_send_keys / palette_execute
     /// (human-approval gated). Delegates to `MCPCockpitBridge.tools`,
     /// same rationale as `lspTools`/`terminalTools` delegating to their
     /// own bridges.
@@ -211,11 +211,11 @@ struct MCPRouter: Sendable {
 
     /// Classifier — does `name` belong to the Cockpit tool surface?
     /// Unlike `isLSPTool`/`isTerminalTool` (prefix-based, since those
-    /// surfaces share a common namespace), Cockpit's six tool names
-    /// (`pane_list`, `pane_split`, `tab_create`, `pane_run`,
-    /// `pane_send_keys`, `palette_execute`) don't share one prefix, so
-    /// this checks `MCPCockpitBridge.toolNames` membership directly
-    /// instead.
+    /// surfaces share a common namespace), Cockpit's eight tool names
+    /// (`pane_list`, `pane_split`, `tab_create`, `tab_move`, `agent_status`,
+    /// `pane_run`, `pane_send_keys`, `palette_execute`) don't share one
+    /// prefix, so this checks `MCPCockpitBridge.toolNames` membership
+    /// directly instead.
     static func isCockpitTool(name: String) -> Bool {
         MCPCockpitBridge.toolNames.contains(name)
     }
@@ -287,7 +287,7 @@ struct MCPRouter: Sendable {
     ]
 
     private static let cockpitParagraphs: [String] = [
-        "Use pane_list, agent_status, pane_split and tab_create to inspect and arrange panes.",
+        "Use pane_list, agent_status, pane_split, tab_create and tab_move to inspect and arrange panes.",
         "pane_run, pane_send_keys and palette_execute need in-app human approval unless auto-approve is on, so a call can wait until a person acts. A status of denied, approval_timeout or dismissed is a normal result, not a failure to retry; after denied or dismissed, do not retry the same action without new user intent.",
     ]
 

@@ -37,6 +37,10 @@ import XCTest
 @MainActor
 private final class FakeCockpitAccess: CockpitAppAccessing {
     var panes: [CockpitPaneInfo] = []
+    var moveTabResult: Result<CockpitMovedTab, Error> = .failure(CockpitAccessError.appUnavailable)
+    private(set) var recordedMoveTabTarget: CockpitTabTarget?
+    private(set) var recordedMoveTabGroupName: String?
+    private(set) var recordedMoveTabCreateIfMissing: Bool?
 
     func listPanes() -> [CockpitPaneInfo] { panes }
 
@@ -52,6 +56,13 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
 
     func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab {
         throw CockpitAccessError.appUnavailable
+    }
+
+    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+        recordedMoveTabTarget = target
+        recordedMoveTabGroupName = groupName
+        recordedMoveTabCreateIfMissing = createIfMissing
+        return try moveTabResult.get()
     }
 
     func availablePaletteCommands() -> [CockpitPaletteCommand] { [] }
@@ -145,12 +156,13 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         XCTAssertTrue(names.contains("pane_list"), "tools/list must surface pane_list")
         XCTAssertTrue(names.contains("pane_split"), "tools/list must surface pane_split")
         XCTAssertTrue(names.contains("tab_create"), "tools/list must surface tab_create")
+        XCTAssertTrue(names.contains("tab_move"), "tools/list must surface tab_move")
         XCTAssertTrue(names.contains("agent_status"), "tools/list must surface agent_status")
-        XCTAssertEqual(tools.count, 32,
-                       "default tools/list must return 6 IPC + 3 terminal_* + 7 Cockpit + 1 usage_* + 8 lspBasic + 7 lspSetup = 32 tools")
+        XCTAssertEqual(tools.count, 33,
+                       "default tools/list must return 6 IPC + 3 terminal_* + 8 Cockpit + 1 usage_* + 8 lspBasic + 7 lspSetup = 33 tools")
     }
 
-    func test_toolsList_advertises87_includesGatedTools() async throws {
+    func test_toolsList_advertises88_includesGatedTools() async throws {
         MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         let data = makeRequest(method: "tools/list")
 
@@ -163,8 +175,8 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         XCTAssertTrue(names.contains("pane_run"), "tools/list must surface pane_run")
         XCTAssertTrue(names.contains("pane_send_keys"), "tools/list must surface pane_send_keys")
         XCTAssertTrue(names.contains("palette_execute"), "tools/list must surface palette_execute")
-        XCTAssertEqual(tools.count, 87,
-                       "tools/list must return 6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_* = 87 tools")
+        XCTAssertEqual(tools.count, 88,
+                       "tools/list must return 6 IPC + 70 LSP + 3 terminal_* + 8 Cockpit + 1 usage_* = 88 tools")
     }
 
     // MARK: - tools/call round trip
@@ -191,6 +203,47 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         let panes = try XCTUnwrap(json["panes"] as? [[String: Any]])
         XCTAssertEqual(panes.count, 1)
         XCTAssertEqual(panes.first?["surface_id"] as? String, pane.surfaceID.uuidString)
+    }
+
+    func test_toolsCall_tabMove_omittedTarget_usesCallerSurfaceIDHeader() async throws {
+        let access = FakeCockpitAccess()
+        let callerSurfaceID = UUID()
+        let tabID = UUID()
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Default",
+            groupName: "Job 1",
+            moved: true,
+            createdGroup: false
+        ))
+        server.cockpitAccess = access
+
+        let body = makeToolCallRequest(toolName: "tab_move", arguments: ["group_name": "Job 1"])
+        let req = HTTPRequest(
+            method: "POST",
+            path: "/mcp",
+            headers: [
+                "Authorization": "Bearer \(testToken)",
+                "Content-Type": "application/json",
+                "X-Calyx-Surface-ID": callerSurfaceID.uuidString,
+            ],
+            body: body
+        )
+        let resp = await server.route(request: req)
+
+        XCTAssertEqual(resp.statusCode, 200)
+        let (text, isError) = try toolCallText(resp.body)
+        XCTAssertFalse(isError, "tab_move must succeed; got: \(text)")
+        XCTAssertEqual(access.recordedMoveTabTarget, .surfaceID(callerSurfaceID))
+        XCTAssertEqual(access.recordedMoveTabGroupName, "Job 1")
+        XCTAssertEqual(access.recordedMoveTabCreateIfMissing, false)
+
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(json["tab_id"] as? String, tabID.uuidString)
+        XCTAssertEqual(json["from_group_name"] as? String, "Default")
+        XCTAssertEqual(json["group_name"] as? String, "Job 1")
+        XCTAssertEqual(json["moved"] as? Bool, true)
+        XCTAssertEqual(json["created_group"] as? Bool, false)
     }
 
     // MARK: - Unknown tool fallthrough

@@ -2,8 +2,8 @@
 // Calyx
 //
 // Bridges CockpitAppAccessing onto the MCP tool surface -- pane_list /
-// pane_split / tab_create / agent_status (ungated); pane_run / pane_send_keys /
-// palette_execute (gated by the approval flow -- see
+// pane_split / tab_create / tab_move / agent_status (ungated); pane_run /
+// pane_send_keys / palette_execute (gated by the approval flow -- see
 // `gate(toolName:targetSurfaceID:payload:)` below). Mirrors
 // MCPCommandLogBridge's shape (nonisolated tools catalogue, typed
 // LocalizedError+Equatable error enum, requireString/optionalString/
@@ -51,6 +51,12 @@ enum MCPCockpitBridgeError: Error, LocalizedError, Equatable {
     /// `surface_id` resolved to a UUID, but that pane no longer exists
     /// (mirrors `CockpitAccessError.paneNotFound`).
     case paneNotFound(UUID)
+    /// `tab_id` was a valid UUID, but no live tab has that id
+    /// (mirrors `CockpitAccessError.tabNotFound`).
+    case tabNotFound(UUID)
+    /// `group_name` did not match any group in the tab's window and
+    /// `create_if_missing` was false (mirrors `CockpitAccessError.groupNotFound`).
+    case groupNotFound(name: String, available: [String])
     /// Mirrors `CockpitAccessError.appUnavailable` -- no live app/window
     /// to operate against.
     case appUnavailable
@@ -82,6 +88,13 @@ enum MCPCockpitBridgeError: Error, LocalizedError, Equatable {
             return "Could not resolve surface_id: \(raw)"
         case .paneNotFound(let id):
             return "Pane not found: \(id.uuidString)"
+        case .tabNotFound(let id):
+            return "Tab not found: \(id.uuidString)"
+        case .groupNotFound(let name, let available):
+            if available.isEmpty {
+                return "Tab group not found: \(name). Pass create_if_missing: true to create it."
+            }
+            return "Tab group not found: \(name). Available groups: \(available.joined(separator: ", ")) (or pass create_if_missing: true)."
         case .appUnavailable:
             return "The Calyx app is not currently available"
         case .tabCreationFailed:
@@ -156,7 +169,7 @@ final class MCPCockpitBridge {
 
     /// The tool names this bridge dispatches.
     nonisolated static let toolNames: Set<String> = [
-        "pane_list", "pane_split", "tab_create", "agent_status",
+        "pane_list", "pane_split", "tab_create", "tab_move", "agent_status",
         "pane_run", "pane_send_keys", "palette_execute",
     ]
 
@@ -191,6 +204,22 @@ final class MCPCockpitBridge {
                     "group_name": MCPRouter.prop("string", "Existing or new tab group name; defaults to the current window's active group"),
                     "cwd": MCPRouter.prop("string", "Working directory for the new tab's shell; must be an existing directory"),
                 ]
+            )
+        ),
+        MCPTool(
+            name: "tab_move",
+            description: "Move an existing tab to another tab group in the same window without changing focus "
+                + "or interrupting its running session. Target the tab by tab_id or surface_id (which also "
+                + "accepts a calyx-session ID), or omit both to move the calling pane's own tab. No-op if "
+                + "the tab is already in that group; removes the source group if it becomes empty.",
+            inputSchema: MCPRouter.schema(
+                properties: [
+                    "tab_id": MCPRouter.prop("string", "UUID of the tab to move (mutually exclusive with surface_id; omit both to move the calling pane's own tab)"),
+                    "surface_id": MCPRouter.prop("string", "Surface UUID or calyx-session ID of a pane in the tab to move (mutually exclusive with tab_id; omit both to move the calling pane's own tab)"),
+                    "group_name": MCPRouter.prop("string", "Destination tab group name in the tab's window"),
+                    "create_if_missing": MCPRouter.prop("boolean", "Create the destination tab group if it does not exist (default false)"),
+                ],
+                required: ["group_name"]
             )
         ),
         MCPTool(
@@ -265,7 +294,7 @@ final class MCPCockpitBridge {
     /// from `error.localizedDescription`, mirroring
     /// `handleTerminalToolCall`'s do/catch shape. `callerSurfaceID` is
     /// the calling pane's surface (the request's `X-Calyx-Surface-ID`),
-    /// used only by agent_status's `is_self`.
+    /// used by `agent_status`'s `is_self` and `tab_move`'s self-tab default.
     func handleToolCall(name: String, arguments: [String: Any], callerSurfaceID: UUID? = nil) async throws -> String {
         switch name {
         case "pane_list":
@@ -274,6 +303,8 @@ final class MCPCockpitBridge {
             return try handlePaneSplit(arguments: arguments)
         case "tab_create":
             return try handleTabCreate(arguments: arguments)
+        case "tab_move":
+            return try handleTabMove(arguments: arguments, callerSurfaceID: callerSurfaceID)
         case "agent_status":
             return try await handleAgentStatus(arguments: arguments, callerSurfaceID: callerSurfaceID)
         case "pane_run":
@@ -578,6 +609,62 @@ final class MCPCockpitBridge {
         ])
     }
 
+    // MARK: - tab_move
+
+    private func handleTabMove(arguments: [String: Any], callerSurfaceID: UUID?) throws -> String {
+        let rawTabID = try optionalString(arguments, "tab_id")
+        let rawSurfaceID = try optionalString(arguments, "surface_id")
+        let rawGroupName = try requireString(arguments, "group_name")
+        let createIfMissing = try optionalBool(arguments, "create_if_missing") ?? false
+
+        let groupName = rawGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !groupName.isEmpty else {
+            throw MCPCockpitBridgeError.invalidArgument(
+                name: "group_name", reason: "must not be blank"
+            )
+        }
+
+        let target: CockpitTabTarget
+        if rawTabID != nil && rawSurfaceID != nil {
+            throw MCPCockpitBridgeError.invalidArgument(
+                name: "tab_id", reason: "specify either tab_id or surface_id, not both"
+            )
+        } else if let rawTabID {
+            guard let tabID = UUID(uuidString: rawTabID) else {
+                throw MCPCockpitBridgeError.invalidArgument(name: "tab_id", reason: "expected UUID")
+            }
+            target = .tabID(tabID)
+        } else if let rawSurfaceID {
+            guard let surfaceID = resolveSurfaceID(rawSurfaceID) else {
+                throw MCPCockpitBridgeError.unresolvableSurfaceID(rawSurfaceID)
+            }
+            target = .surfaceID(surfaceID)
+        } else if let callerSurfaceID {
+            target = .surfaceID(callerSurfaceID)
+        } else {
+            throw MCPCockpitBridgeError.missingArgument("tab_id or surface_id")
+        }
+
+        let moved: CockpitMovedTab
+        do {
+            moved = try access.moveTab(
+                target: target,
+                groupName: groupName,
+                createIfMissing: createIfMissing
+            )
+        } catch {
+            throw mapAccessError(error)
+        }
+
+        return jsonString([
+            "tab_id": moved.tabID.uuidString,
+            "from_group_name": moved.fromGroupName,
+            "group_name": moved.groupName,
+            "moved": moved.moved,
+            "created_group": moved.createdGroup,
+        ])
+    }
+
     // MARK: - pane_run
 
     /// Default `timeout_ms` for `pane_run`'s `await: true` path when the
@@ -817,6 +904,10 @@ final class MCPCockpitBridge {
             return MCPCockpitBridgeError.appUnavailable
         case .paneNotFound(let id):
             return MCPCockpitBridgeError.paneNotFound(id)
+        case .tabNotFound(let id):
+            return MCPCockpitBridgeError.tabNotFound(id)
+        case .groupNotFound(let name, let available):
+            return MCPCockpitBridgeError.groupNotFound(name: name, available: available)
         case .tabCreationFailed:
             return MCPCockpitBridgeError.tabCreationFailed
         case .paletteCommandNotFound(let id):

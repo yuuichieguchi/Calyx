@@ -1774,6 +1774,74 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         requestSave()
     }
 
+    func cockpitMoveTab(
+        target: CockpitTabTarget,
+        toGroupNamed groupName: String,
+        createIfMissing: Bool
+    ) throws -> CockpitMovedTab {
+        let tab: Tab
+        let sourceGroup: TabGroup
+        switch target {
+        case .tabID(let tabID):
+            guard let found = windowSession.groups.tabAndGroup(tabID: tabID),
+                  !closingTabIDs.contains(found.0.id) else {
+                throw CockpitAccessError.tabNotFound(tabID)
+            }
+            (tab, sourceGroup) = found
+        case .surfaceID(let surfaceID):
+            guard let found = findTabAndGroup(bySplitLeaf: surfaceID),
+                  !closingTabIDs.contains(found.0.id) else {
+                throw CockpitAccessError.paneNotFound(surfaceID)
+            }
+            (tab, sourceGroup) = found
+        }
+
+        if sourceGroup.name == groupName {
+            return CockpitMovedTab(
+                tabID: tab.id,
+                fromGroupName: sourceGroup.name,
+                groupName: sourceGroup.name,
+                moved: false,
+                createdGroup: false
+            )
+        }
+
+        let destGroup: TabGroup
+        let createdGroup: Bool
+        if let existing = windowSession.groups.first(where: { $0.name == groupName }) {
+            destGroup = existing
+            createdGroup = false
+        } else if createIfMissing {
+            let newGroup = TabGroup(name: groupName)
+            windowSession.addGroup(newGroup)
+            destGroup = newGroup
+            createdGroup = true
+        } else {
+            let available = Array(Set(windowSession.groups.map(\.name))).sorted()
+            throw CockpitAccessError.groupNotFound(name: groupName, available: available)
+        }
+
+        guard windowSession.moveTab(id: tab.id, toGroup: destGroup.id, at: destGroup.tabs.count) else {
+            if createdGroup && destGroup.tabs.isEmpty {
+                windowSession.removeGroup(id: destGroup.id)
+            }
+            switch target {
+            case .tabID(let id): throw CockpitAccessError.tabNotFound(id)
+            case .surfaceID(let id): throw CockpitAccessError.paneNotFound(id)
+            }
+        }
+
+        refreshHostingView()
+        requestSave()
+        return CockpitMovedTab(
+            tabID: tab.id,
+            fromGroupName: sourceGroup.name,
+            groupName: destGroup.name,
+            moved: true,
+            createdGroup: createdGroup
+        )
+    }
+
     /// Moves the group `groupID` to `toIndex` (its final position). Not
     /// `private`: test access (`CalyxWindowControllerMoveTabToGroupTests`).
     func moveGroup(id groupID: UUID, toIndex: Int) {
@@ -5667,6 +5735,19 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         return nil
+    }
+
+    private func findTabAndGroup(bySplitLeaf surfaceID: UUID) -> (Tab, TabGroup)? {
+        for group in windowSession.groups {
+            for tab in group.tabs where tab.splitTree.allLeafIDs().contains(surfaceID) {
+                return (tab, group)
+            }
+        }
+        return nil
+    }
+
+    func ownsTab(_ tabID: UUID) -> Bool {
+        windowSession.groups.tabAndGroup(tabID: tabID) != nil
     }
 
     /// Whether `surfaceID` is a live pane in THIS window -- i.e. a leaf
