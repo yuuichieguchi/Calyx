@@ -5,7 +5,7 @@ import XCTest
 private let expectedGroups: [(MCPToolGroup, Bool, [String])] = [
     (.ipc, true, ["register_peer", "list_peers", "send_message", "broadcast", "receive_messages", "get_peer_status"]),
     (.terminal, true, ["terminal_list_commands", "terminal_read_output", "terminal_await_command"]),
-    (.cockpit, true, ["pane_list", "pane_split", "tab_create", "agent_status", "pane_run", "pane_send_keys", "palette_execute"]),
+    (.cockpit, true, ["pane_list", "pane_split", "tab_create", "tab_move", "agent_status", "pane_run", "pane_send_keys", "palette_execute"]),
     (.usage, true, ["usage_report"]),
     (.lspBasic, true, ["lsp_hover", "lsp_definition", "lsp_references", "lsp_diagnostics", "lsp_document_symbol",
                        "lsp_workspace_symbol", "lsp_prepare_rename", "lsp_rename"]),
@@ -71,7 +71,7 @@ final class MCPToolGroupCatalogueTests: XCTestCase {
 
     func test_groups_partitionAllTools_exactly() {
         let catalogue = MCPRouter.allTools.map(\.name)
-        XCTAssertEqual(catalogue.count, 87)
+        XCTAssertEqual(catalogue.count, 88)
         for name in catalogue {
             XCTAssertNotNil(MCPToolGroup.group(forTool: name), "tool \(name) has no group")
         }
@@ -80,9 +80,9 @@ final class MCPToolGroupCatalogueTests: XCTestCase {
         XCTAssertEqual(Set(grouped), Set(catalogue), "groups and allTools differ")
     }
 
-    func test_defaultOnGroups_total32Tools() {
+    func test_defaultOnGroups_total33Tools() {
         let onCount = MCPToolGroup.allCases.filter(\.defaultEnabled).map(\.toolNames.count).reduce(0, +)
-        XCTAssertEqual(onCount, 32)
+        XCTAssertEqual(onCount, 33)
     }
 }
 
@@ -144,10 +144,10 @@ final class MCPToolGroupRouterTests: XCTestCase {
 
     private let defaultOn: Set<MCPToolGroup> = [.ipc, .terminal, .cockpit, .usage, .lspBasic, .lspSetup]
 
-    func test_toolsList_defaultGroups_isExactlyThe32DefaultTools_inCatalogueOrder() throws {
+    func test_toolsList_defaultGroups_isExactlyThe33DefaultTools_inCatalogueOrder() throws {
         let names = try listedNames(MCPRouter.buildToolsListResponse(id: .int(1), enabledGroups: defaultOn))
         let defaultNames = Set(expectedGroups.filter(\.1).flatMap(\.2))
-        XCTAssertEqual(names.count, 32)
+        XCTAssertEqual(names.count, 33)
         XCTAssertEqual(names, MCPRouter.allTools.map(\.name).filter(defaultNames.contains))
     }
 
@@ -359,7 +359,7 @@ final class CalyxMCPServerToolGroupTests: XCTestCase {
         return (text, try XCTUnwrap(result["isError"] as? Bool))
     }
 
-    func test_routedToolsList_neverSetSettings_isThe32DefaultTools() async throws {
+    func test_routedToolsList_neverSetSettings_isThe33DefaultTools() async throws {
         let names = try await routedNames()
         let defaultNames = Set(expectedGroups.filter(\.1).flatMap(\.2))
         XCTAssertEqual(names, MCPRouter.allTools.map(\.name).filter(defaultNames.contains))
@@ -369,7 +369,7 @@ final class CalyxMCPServerToolGroupTests: XCTestCase {
         MCPToolGroupSettings.setEnabled(true, for: .lspComposite)
         MCPToolGroupSettings.setEnabled(false, for: .usage)
         let names = try await routedNames()
-        XCTAssertEqual(names.count, 32 + 6 - 1)
+        XCTAssertEqual(names.count, 33 + 6 - 1)
         XCTAssertTrue(names.contains("lsp_batch"))
         XCTAssertFalse(names.contains("usage_report"))
     }

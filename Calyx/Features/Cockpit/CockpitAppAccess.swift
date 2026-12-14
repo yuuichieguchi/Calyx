@@ -50,6 +50,19 @@ struct CockpitNewTab: Sendable {
     let groupName: String
 }
 
+enum CockpitTabTarget: Sendable, Equatable {
+    case tabID(UUID)
+    case surfaceID(UUID)
+}
+
+struct CockpitMovedTab: Sendable, Equatable {
+    let tabID: UUID
+    let fromGroupName: String
+    let groupName: String
+    let moved: Bool
+    let createdGroup: Bool
+}
+
 struct CockpitPaletteCommand: Sendable {
     let id: String
     let title: String
@@ -60,6 +73,8 @@ struct CockpitPaletteCommand: Sendable {
 enum CockpitAccessError: Error, Equatable {
     case appUnavailable
     case paneNotFound(UUID)
+    case tabNotFound(UUID)
+    case groupNotFound(name: String, available: [String])
     case commandFailed
     case tabCreationFailed
     case paletteCommandNotFound(String)
@@ -80,6 +95,7 @@ protocol CockpitAppAccessing: AnyObject {
     func sendKeys(surfaceID: UUID, text: String) throws
     func splitPane(surfaceID: UUID, direction: SplitDirection) throws -> UUID
     func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab
+    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab
     func availablePaletteCommands() -> [CockpitPaletteCommand]
     func executePaletteCommand(id: String) throws -> CockpitPaletteCommand
 }
@@ -118,6 +134,15 @@ final class LiveCockpitAppAccess: CockpitAppAccessing {
     /// for its whole lifetime, so at most one window ever matches.
     private func owningController(for surfaceID: UUID, in appDelegate: AppDelegate) -> CalyxWindowController? {
         appDelegate.allWindowControllers.first { $0.ownsSplitLeaf(surfaceID) }
+    }
+
+    private func owningController(for target: CockpitTabTarget, in appDelegate: AppDelegate) -> CalyxWindowController? {
+        switch target {
+        case .tabID(let tabID):
+            return appDelegate.allWindowControllers.first { $0.ownsTab(tabID) }
+        case .surfaceID(let surfaceID):
+            return owningController(for: surfaceID, in: appDelegate)
+        }
     }
 
     func listPanes() -> [CockpitPaneInfo] {
@@ -225,6 +250,21 @@ final class LiveCockpitAppAccess: CockpitAppAccessing {
         }
 
         return CockpitNewTab(tabID: newTab.id, surfaceID: newSurfaceID, groupName: group.name)
+    }
+
+    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+        guard let appDelegate else { throw CockpitAccessError.appUnavailable }
+        guard let controller = owningController(for: target, in: appDelegate) else {
+            switch target {
+            case .tabID(let id): throw CockpitAccessError.tabNotFound(id)
+            case .surfaceID(let id): throw CockpitAccessError.paneNotFound(id)
+            }
+        }
+        return try controller.cockpitMoveTab(
+            target: target,
+            toGroupNamed: groupName,
+            createIfMissing: createIfMissing
+        )
     }
 
     func availablePaletteCommands() -> [CockpitPaletteCommand] {

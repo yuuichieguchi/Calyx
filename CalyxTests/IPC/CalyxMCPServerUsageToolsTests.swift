@@ -187,7 +187,7 @@ final class CalyxMCPServerUsageToolsTests: XCTestCase {
             XCTAssertEqual(response.statusCode, 200)
             let names = try toolNames(response.body)
             XCTAssertEqual(names.filter { $0 == "usage_report" }.count, 1)
-            XCTAssertEqual(names.count, 32)
+            XCTAssertEqual(names.count, 33)
         }
     }
 

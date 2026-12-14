@@ -283,6 +283,222 @@ final class CockpitAppAccessSeamTests: XCTestCase {
 
         XCTAssertNil(controller.cockpitExecutePaletteCommand(id: "test.doesNotExist"))
     }
+
+    // MARK: - cockpitMoveTab
+
+    private func makeMultiGroupController() -> (
+        controller: CalyxWindowController,
+        session: WindowSession,
+        groupA: TabGroup,
+        groupB: TabGroup,
+        tabA0: Tab,
+        tabA1: Tab,
+        tabB0: Tab,
+        leafA0First: UUID,
+        leafA0Second: UUID,
+        leafA1: UUID,
+        leafB0: UUID
+    ) {
+        let window = CalyxWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let leafA0First = UUID()
+        let leafA0Second = UUID()
+        let leafA1 = UUID()
+        let leafB0 = UUID()
+
+        let tabA0 = Tab(title: "A0")
+        tabA0.splitTree = SplitTree(root: .split(SplitData(
+            direction: .horizontal,
+            ratio: 0.5,
+            first: .leaf(id: leafA0First),
+            second: .leaf(id: leafA0Second)
+        )), focusedLeafID: leafA0First)
+        let tabA1 = Tab(title: "A1")
+        tabA1.splitTree = SplitTree(leafID: leafA1)
+        let tabB0 = Tab(title: "B0")
+        tabB0.splitTree = SplitTree(leafID: leafB0)
+
+        let groupA = TabGroup(name: "Alpha", tabs: [tabA0, tabA1], activeTabID: tabA0.id)
+        let groupB = TabGroup(name: "Beta", tabs: [tabB0], activeTabID: tabB0.id)
+        let session = WindowSession(groups: [groupA, groupB], activeGroupID: groupA.id)
+        let controller = CalyxWindowController(window: window, windowSession: session, restoring: true)
+        return (controller, session, groupA, groupB, tabA0, tabA1, tabB0, leafA0First, leafA0Second, leafA1, leafB0)
+    }
+
+    func test_cockpitMoveTab_nonDisplayedTab_toExistingGroup_appendsAndPreservesFocus() throws {
+        let f = makeMultiGroupController()
+        let before = f.controller._activateCurrentTabCountForTesting
+
+        let result = try f.controller.cockpitMoveTab(
+            target: .tabID(f.tabA1.id),
+            toGroupNamed: "Beta",
+            createIfMissing: false
+        )
+
+        XCTAssertEqual(result, CockpitMovedTab(
+            tabID: f.tabA1.id,
+            fromGroupName: "Alpha",
+            groupName: "Beta",
+            moved: true,
+            createdGroup: false
+        ))
+        XCTAssertEqual(f.groupA.tabs.map(\.id), [f.tabA0.id])
+        XCTAssertEqual(f.groupB.tabs.map(\.id), [f.tabB0.id, f.tabA1.id])
+        XCTAssertEqual(f.session.activeGroupID, f.groupA.id)
+        XCTAssertEqual(f.groupA.activeTabID, f.tabA0.id)
+        XCTAssertEqual(f.groupB.activeTabID, f.tabB0.id)
+        XCTAssertEqual(f.controller._activateCurrentTabCountForTesting - before, 0)
+        XCTAssertEqual(f.controller.windowSnapshot().groups[1].tabs.map(\.id), [f.tabB0.id, f.tabA1.id])
+    }
+
+    func test_cockpitMoveTab_displayedTab_bySplitLeaf_staysDisplayedAndRemovesEmptiedGroup() throws {
+        let f = makeMultiGroupController()
+        // Remove A1 so A0 is the sole tab in Alpha
+        f.groupA.removeTab(id: f.tabA1.id)
+        let before = f.controller._activateCurrentTabCountForTesting
+
+        let result = try f.controller.cockpitMoveTab(
+            target: .surfaceID(f.leafA0Second),
+            toGroupNamed: "Beta",
+            createIfMissing: false
+        )
+
+        XCTAssertEqual(result, CockpitMovedTab(
+            tabID: f.tabA0.id,
+            fromGroupName: "Alpha",
+            groupName: "Beta",
+            moved: true,
+            createdGroup: false
+        ))
+        XCTAssertEqual(f.session.groups.map(\.id), [f.groupB.id])
+        XCTAssertEqual(f.groupB.tabs.map(\.id), [f.tabB0.id, f.tabA0.id])
+        XCTAssertEqual(f.session.activeGroupID, f.groupB.id)
+        XCTAssertTrue(f.session.activeGroup?.activeTab === f.tabA0)
+        XCTAssertEqual(f.controller._activateCurrentTabCountForTesting - before, 0)
+    }
+
+    func test_cockpitMoveTab_sameGroup_isIdempotentNoOp() throws {
+        let f = makeMultiGroupController()
+
+        let result = try f.controller.cockpitMoveTab(
+            target: .surfaceID(f.leafA1),
+            toGroupNamed: "Alpha",
+            createIfMissing: true
+        )
+
+        XCTAssertEqual(result, CockpitMovedTab(
+            tabID: f.tabA1.id,
+            fromGroupName: "Alpha",
+            groupName: "Alpha",
+            moved: false,
+            createdGroup: false
+        ))
+        XCTAssertEqual(f.groupA.tabs.map(\.id), [f.tabA0.id, f.tabA1.id])
+        XCTAssertEqual(f.session.activeGroupID, f.groupA.id)
+        XCTAssertEqual(f.groupA.activeTabID, f.tabA0.id)
+    }
+
+    func test_cockpitMoveTab_missingGroup_withoutCreate_throwsGroupNotFound() {
+        let f = makeMultiGroupController()
+
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(
+                target: .tabID(f.tabA1.id),
+                toGroupNamed: "Gamma",
+                createIfMissing: false
+            )
+        ) { error in
+            XCTAssertEqual(
+                error as? CockpitAccessError,
+                .groupNotFound(name: "Gamma", available: ["Alpha", "Beta"])
+            )
+        }
+        XCTAssertEqual(f.session.groups.map(\.name), ["Alpha", "Beta"])
+        XCTAssertEqual(f.groupA.tabs.map(\.id), [f.tabA0.id, f.tabA1.id])
+    }
+
+    func test_cockpitMoveTab_missingGroup_withCreate_createsGroupAndMovesTab() throws {
+        let f = makeMultiGroupController()
+        let before = f.controller._activateCurrentTabCountForTesting
+
+        // Non-displayed tab keeps active group & tab unchanged
+        let nonDisplayedResult = try f.controller.cockpitMoveTab(
+            target: .tabID(f.tabA1.id),
+            toGroupNamed: "Gamma",
+            createIfMissing: true
+        )
+        XCTAssertEqual(nonDisplayedResult, CockpitMovedTab(
+            tabID: f.tabA1.id,
+            fromGroupName: "Alpha",
+            groupName: "Gamma",
+            moved: true,
+            createdGroup: true
+        ))
+        XCTAssertEqual(f.session.groups.map(\.name), ["Alpha", "Beta", "Gamma"])
+        XCTAssertEqual(f.session.activeGroupID, f.groupA.id)
+        XCTAssertEqual(f.groupA.activeTabID, f.tabA0.id)
+        XCTAssertEqual(f.controller._activateCurrentTabCountForTesting - before, 0)
+
+        // Displayed tab moves to a newly created group and stays displayed without reactivation
+        let displayedResult = try f.controller.cockpitMoveTab(
+            target: .surfaceID(f.leafA0First),
+            toGroupNamed: "Delta",
+            createIfMissing: true
+        )
+        XCTAssertEqual(displayedResult, CockpitMovedTab(
+            tabID: f.tabA0.id,
+            fromGroupName: "Alpha",
+            groupName: "Delta",
+            moved: true,
+            createdGroup: true
+        ))
+        XCTAssertEqual(f.session.groups.map(\.name), ["Beta", "Gamma", "Delta"])
+        XCTAssertEqual(f.session.activeGroup?.name, "Delta")
+        XCTAssertTrue(f.session.activeGroup?.activeTab === f.tabA0)
+        XCTAssertEqual(f.controller._activateCurrentTabCountForTesting - before, 0)
+    }
+
+    func test_cockpitMoveTab_closingOrUnknownTab_isRejected_andDoesNotCreateGroup() {
+        let f = makeMultiGroupController()
+        let unknownTabID = UUID()
+        let unknownSurfaceID = UUID()
+
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(target: .tabID(unknownTabID), toGroupNamed: "Beta", createIfMissing: false)
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .tabNotFound(unknownTabID))
+        }
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(target: .surfaceID(unknownSurfaceID), toGroupNamed: "Beta", createIfMissing: false)
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .paneNotFound(unknownSurfaceID))
+        }
+
+        let mock = ConfirmQuitMockAppDelegate()
+        let original = NSApp.delegate
+        NSApp.delegate = mock
+        defer { NSApp.delegate = original }
+        withExtendedLifetime(mock) {
+            f.controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        }
+
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(target: .tabID(f.tabA1.id), toGroupNamed: "NewGroup", createIfMissing: true)
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .tabNotFound(f.tabA1.id))
+        }
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(target: .surfaceID(f.leafA0First), toGroupNamed: "NewGroup", createIfMissing: true)
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .paneNotFound(f.leafA0First))
+        }
+        XCTAssertEqual(f.session.groups.map(\.name), ["Alpha", "Beta"],
+                       "rejected closing tabs must never leave behind a newly created empty group")
+    }
 }
 
 // MARK: - LiveCockpitAppAccess: current-window resolution (no key window)
@@ -314,13 +530,13 @@ final class LiveCockpitAppAccessCurrentWindowTests: XCTestCase {
     /// .withAppDelegate`'s own doc comment: `NSApp.delegate` is a weak
     /// reference, so the caller must keep a strong reference to
     /// `appDelegate` alive for the whole call.
-    private func withAppDelegate(_ body: (AppDelegate) -> Void) {
+    private func withAppDelegate(_ body: (AppDelegate) throws -> Void) rethrows {
         let appDelegate = AppDelegate()
         let original = NSApp.delegate
         NSApp.delegate = appDelegate
         defer { NSApp.delegate = original }
-        withExtendedLifetime(appDelegate) {
-            body(appDelegate)
+        try withExtendedLifetime(appDelegate) {
+            try body(appDelegate)
         }
     }
 
@@ -337,6 +553,60 @@ final class LiveCockpitAppAccessCurrentWindowTests: XCTestCase {
 
             XCTAssertFalse(commands.isEmpty,
                            "availablePaletteCommands() must resolve through AppDelegate.currentWindowController rather than a live isKeyWindow lookup, so it still reports this window's registered commands even though nothing is actually key")
+        }
+    }
+
+    func test_moveTab_resolvesOwningWindowAcrossAllWindows_withoutTouchingCurrentWindow() throws {
+        try withAppDelegate { appDelegate in
+            let windowA = makeController(title: "WindowA")
+
+            let leafB1 = UUID()
+            let tabB1 = Tab(title: "B1")
+            tabB1.splitTree = SplitTree(leafID: leafB1)
+            let tabB2 = Tab(title: "B2")
+            tabB2.splitTree = SplitTree(leafID: UUID())
+            let groupB1 = TabGroup(name: "Source", tabs: [tabB1, tabB2], activeTabID: tabB2.id)
+            let groupB2 = TabGroup(name: "Dest", tabs: [], activeTabID: nil)
+            let sessionB = WindowSession(groups: [groupB1, groupB2], activeGroupID: groupB1.id)
+            let windowB = CalyxWindowController(
+                window: CalyxWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                    backing: .buffered,
+                    defer: false
+                ),
+                windowSession: sessionB,
+                restoring: true
+            )
+
+            appDelegate._testInsertWindowController(windowA)
+            appDelegate._testInsertWindowController(windowB)
+            _ = appDelegate.currentWindowTracker.didBecomeKey(windowA)
+            XCTAssertTrue(appDelegate.currentWindowController === windowA)
+
+            let access = LiveCockpitAppAccess()
+            let movedBySurface = try access.moveTab(
+                target: .surfaceID(leafB1),
+                groupName: "Dest",
+                createIfMissing: false
+            )
+            XCTAssertEqual(movedBySurface.tabID, tabB1.id)
+            XCTAssertEqual(movedBySurface.fromGroupName, "Source")
+            XCTAssertEqual(movedBySurface.groupName, "Dest")
+            XCTAssertTrue(movedBySurface.moved)
+            XCTAssertEqual(groupB2.tabs.map(\.id), [tabB1.id])
+            XCTAssertTrue(appDelegate.currentWindowController === windowA)
+            XCTAssertEqual(windowA.windowSession.groups.map(\.name), ["Default"])
+
+            let movedByTabID = try access.moveTab(
+                target: .tabID(tabB2.id),
+                groupName: "Created",
+                createIfMissing: true
+            )
+            XCTAssertEqual(movedByTabID.tabID, tabB2.id)
+            XCTAssertTrue(movedByTabID.createdGroup)
+            XCTAssertTrue(appDelegate.currentWindowController === windowA)
+            XCTAssertEqual(sessionB.groups.map(\.name), ["Dest", "Created"])
         }
     }
 }

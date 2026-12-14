@@ -91,6 +91,12 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
     private(set) var recordedCreateTabCwd: String?
     private(set) var createTabCallCount = 0
 
+    var moveTabResult: Result<CockpitMovedTab, Error> = .failure(CockpitAccessError.appUnavailable)
+    private(set) var recordedMoveTabTarget: CockpitTabTarget?
+    private(set) var recordedMoveTabGroupName: String?
+    private(set) var recordedMoveTabCreateIfMissing: Bool?
+    private(set) var moveTabCallCount = 0
+
     // MARK: - Gated-tool additions
 
     var sendCommandResult: Result<Void, Error> = .success(())
@@ -152,6 +158,17 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
         recordedCreateTabCwd = cwd
         switch createTabResult {
         case .success(let tab): return tab
+        case .failure(let error): throw error
+        }
+    }
+
+    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+        moveTabCallCount += 1
+        recordedMoveTabTarget = target
+        recordedMoveTabGroupName = groupName
+        recordedMoveTabCreateIfMissing = createIfMissing
+        switch moveTabResult {
+        case .success(let moved): return moved
         case .failure(let error): throw error
         }
     }
@@ -519,6 +536,183 @@ final class MCPCockpitBridgeTests: XCTestCase {
         _ = try await bridge.handleToolCall(name: "tab_create", arguments: ["group_name": " E2E "])
 
         XCTAssertEqual(access.recordedCreateTabGroupName, "E2E")
+    }
+
+    // MARK: - tab_move
+
+    func test_tabMove_byTabID_returnsResult() async throws {
+        let access = FakeCockpitAccess()
+        let tabID = UUID()
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Default",
+            groupName: "Job 1",
+            moved: true,
+            createdGroup: false
+        ))
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        let result = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: ["tab_id": tabID.uuidString, "group_name": "Job 1"]
+        )
+
+        XCTAssertEqual(access.moveTabCallCount, 1)
+        XCTAssertEqual(access.recordedMoveTabTarget, .tabID(tabID))
+        XCTAssertEqual(access.recordedMoveTabGroupName, "Job 1")
+        XCTAssertEqual(access.recordedMoveTabCreateIfMissing, false)
+
+        let json = try jsonDict(result)
+        XCTAssertEqual(json["tab_id"] as? String, tabID.uuidString)
+        XCTAssertEqual(json["from_group_name"] as? String, "Default")
+        XCTAssertEqual(json["group_name"] as? String, "Job 1")
+        XCTAssertEqual(json["moved"] as? Bool, true)
+        XCTAssertEqual(json["created_group"] as? Bool, false)
+    }
+
+    func test_tabMove_bySurfaceID_rawUUIDAndSessionID_resolvesTarget() async throws {
+        let access = FakeCockpitAccess()
+        let surfaceID = UUID()
+        let tabID = UUID()
+        let sessionMap = SessionSurfaceMap()
+        sessionMap.register(sessionID: "sess-123", surfaceID: surfaceID)
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Default",
+            groupName: "Workers",
+            moved: true,
+            createdGroup: true
+        ))
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: sessionMap)
+
+        let result1 = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: ["surface_id": surfaceID.uuidString, "group_name": "Workers", "create_if_missing": true]
+        )
+        XCTAssertEqual(access.recordedMoveTabTarget, .surfaceID(surfaceID))
+        XCTAssertEqual(access.recordedMoveTabCreateIfMissing, true)
+        let json1 = try jsonDict(result1)
+        XCTAssertEqual(json1["created_group"] as? Bool, true)
+
+        _ = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: ["surface_id": "sess-123", "group_name": "Workers"]
+        )
+        XCTAssertEqual(access.recordedMoveTabTarget, .surfaceID(surfaceID))
+        XCTAssertEqual(access.recordedMoveTabCreateIfMissing, false)
+    }
+
+    func test_tabMove_omittedTarget_usesCallerSurfaceID() async throws {
+        let access = FakeCockpitAccess()
+        let callerSurfaceID = UUID()
+        let tabID = UUID()
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Default",
+            groupName: "Job 1",
+            moved: false,
+            createdGroup: false
+        ))
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        let result = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: ["group_name": " Job 1 "],
+            callerSurfaceID: callerSurfaceID
+        )
+
+        XCTAssertEqual(access.recordedMoveTabTarget, .surfaceID(callerSurfaceID))
+        XCTAssertEqual(access.recordedMoveTabGroupName, "Job 1")
+        let json = try jsonDict(result)
+        XCTAssertEqual(json["moved"] as? Bool, false)
+    }
+
+    func test_tabMove_omittedTarget_withoutCallerSurfaceID_throwsMissingArgument() async {
+        let access = FakeCockpitAccess()
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        await expectError(
+            .missingArgument("tab_id or surface_id"),
+            name: "tab_move",
+            arguments: ["group_name": "Job 1"],
+            bridge: bridge
+        )
+        XCTAssertEqual(access.moveTabCallCount, 0)
+    }
+
+    func test_tabMove_bothTabIDAndSurfaceID_throwsInvalidArgument() async {
+        let access = FakeCockpitAccess()
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        await expectInvalidArgument(
+            name: "tab_id",
+            toolName: "tab_move",
+            arguments: [
+                "tab_id": UUID().uuidString,
+                "surface_id": UUID().uuidString,
+                "group_name": "Job 1",
+            ],
+            bridge: bridge
+        )
+        XCTAssertEqual(access.moveTabCallCount, 0)
+    }
+
+    func test_tabMove_validationErrors_rejectBadArgumentsBeforeCallingAccess() async {
+        let access = FakeCockpitAccess()
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        await expectError(.missingArgument("group_name"), name: "tab_move", arguments: ["tab_id": UUID().uuidString], bridge: bridge)
+        await expectInvalidArgument(name: "group_name", toolName: "tab_move", arguments: ["tab_id": UUID().uuidString, "group_name": 123], bridge: bridge)
+        await expectInvalidArgument(name: "group_name", toolName: "tab_move", arguments: ["tab_id": UUID().uuidString, "group_name": "  \n "], bridge: bridge)
+        await expectInvalidArgument(name: "tab_id", toolName: "tab_move", arguments: ["tab_id": "not-a-uuid", "group_name": "Job 1"], bridge: bridge)
+        await expectInvalidArgument(name: "tab_id", toolName: "tab_move", arguments: ["tab_id": 42, "group_name": "Job 1"], bridge: bridge)
+        await expectError(.unresolvableSurfaceID("unknown-session"), name: "tab_move", arguments: ["surface_id": "unknown-session", "group_name": "Job 1"], bridge: bridge)
+        await expectInvalidArgument(name: "create_if_missing", toolName: "tab_move", arguments: ["tab_id": UUID().uuidString, "group_name": "Job 1", "create_if_missing": 1], bridge: bridge)
+        XCTAssertEqual(access.moveTabCallCount, 0)
+    }
+
+    func test_tabMove_mapsAccessErrors_andIsUngated() async throws {
+        let suiteName = "com.calyx.tests.MCPCockpitBridgeTests.tabMoveUngated"
+        CockpitSettings._testUseSuite(named: suiteName)
+        defer { CockpitSettings._testTeardownSuite(named: suiteName) }
+
+        let access = FakeCockpitAccess()
+        let approvals = ApprovalInboxStore()
+        let bridge = MCPCockpitBridge(
+            access: access,
+            sessionSurfaceMap: SessionSurfaceMap(),
+            approvals: approvals,
+            approvalTimeoutMs: 50
+        )
+
+        let tabID = UUID()
+        access.moveTabResult = .failure(CockpitAccessError.tabNotFound(tabID))
+        await expectError(.tabNotFound(tabID), name: "tab_move", arguments: ["tab_id": tabID.uuidString, "group_name": "Ops"], bridge: bridge)
+
+        let surfaceID = UUID()
+        access.moveTabResult = .failure(CockpitAccessError.paneNotFound(surfaceID))
+        await expectError(.paneNotFound(surfaceID), name: "tab_move", arguments: ["surface_id": surfaceID.uuidString, "group_name": "Ops"], bridge: bridge)
+
+        access.moveTabResult = .failure(CockpitAccessError.groupNotFound(name: "Missing", available: ["A", "B"]))
+        await expectError(.groupNotFound(name: "Missing", available: ["A", "B"]), name: "tab_move", arguments: ["tab_id": tabID.uuidString, "group_name": "Missing"], bridge: bridge)
+
+        let emptyAvailErr = MCPCockpitBridgeError.groupNotFound(name: "Missing", available: [])
+        XCTAssertEqual(emptyAvailErr.errorDescription, "Tab group not found: Missing. Pass create_if_missing: true to create it.")
+        let nonEmptyAvailErr = MCPCockpitBridgeError.groupNotFound(name: "Missing", available: ["A", "B"])
+        XCTAssertEqual(nonEmptyAvailErr.errorDescription, "Tab group not found: Missing. Available groups: A, B (or pass create_if_missing: true).")
+
+        access.moveTabResult = .failure(CockpitAccessError.appUnavailable)
+        await expectError(.appUnavailable, name: "tab_move", arguments: ["tab_id": tabID.uuidString, "group_name": "Ops"], bridge: bridge)
+
+        // Ungated: valid call succeeds immediately without submitting to ApprovalInboxStore.
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID, fromGroupName: "Default", groupName: "Ops", moved: true, createdGroup: false
+        ))
+        _ = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: ["tab_id": tabID.uuidString, "group_name": "Ops"]
+        )
+        XCTAssertTrue(approvals.pending.isEmpty, "tab_move must never submit to ApprovalInboxStore")
     }
 
     // MARK: - Unknown tool

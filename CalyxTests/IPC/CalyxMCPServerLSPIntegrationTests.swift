@@ -356,12 +356,12 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
 
     // ==================== MCPRouter Catalogue Tests ====================
 
-    // 1. allTools combines IPC (6) + LSP (70) + terminal_* (3) + Cockpit (7) + usage_* (1) = 87
-    //    (no ack_messages; the 7 Cockpit tools are 4 ungated + 3 gated).
+    // 1. allTools combines IPC (6) + LSP (70) + terminal_* (3) + Cockpit (8) + usage_* (1) = 88
+    //    (no ack_messages; the 8 Cockpit tools are 5 ungated + 3 gated).
     func test_mcpRouter_allTools_includesIPCAndLSPTools() {
         let all = MCPRouter.allTools
-        XCTAssertEqual(all.count, 87,
-                       "allTools must enumerate 6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_* = 87 tools")
+        XCTAssertEqual(all.count, 88,
+                       "allTools must enumerate 6 IPC + 70 LSP + 3 terminal_* + 8 Cockpit + 1 usage_* = 88 tools")
         let names = Set(all.map { $0.name })
         XCTAssertTrue(names.contains("register_peer"),
                       "allTools must include the IPC tool 'register_peer'")
@@ -485,8 +485,8 @@ final class CalyxMCPServerLSPIntegrationTests: XCTestCase {
                       "tools/list must surface 'lsp_workspace_symbol'")
         XCTAssertTrue(names.contains("register_peer"),
                       "tools/list must still surface the IPC tools alongside LSP tools")
-        XCTAssertEqual(tools.count, 87,
-                       "tools/list must enumerate all 87 (6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_*) tools")
+        XCTAssertEqual(tools.count, 88,
+                       "tools/list must enumerate all 88 (6 IPC + 70 LSP + 3 terminal_* + 8 Cockpit + 1 usage_*) tools")
     }
 
     // 5. instructions text mentions LSP tooling so MCP clients can discover it.

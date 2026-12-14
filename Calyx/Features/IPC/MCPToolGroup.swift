@@ -59,7 +59,7 @@ enum MCPToolGroup: String, CaseIterable, Sendable {
         case .terminal:
             return ["terminal_list_commands", "terminal_read_output", "terminal_await_command"]
         case .cockpit:
-            return ["pane_list", "pane_split", "tab_create", "agent_status", "pane_run", "pane_send_keys",
+            return ["pane_list", "pane_split", "tab_create", "tab_move", "agent_status", "pane_run", "pane_send_keys",
                     "palette_execute"]
         case .usage:
             return ["usage_report"]

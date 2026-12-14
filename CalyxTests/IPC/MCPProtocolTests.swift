@@ -227,8 +227,8 @@ final class MCPProtocolTests: XCTestCase {
                       "Tools list must contain every IPC tool; got: \(actualNames)")
         XCTAssertTrue(actualNames.contains("lsp_hover"),
                       "Tools list must surface the LSP tool catalogue alongside IPC tools")
-        XCTAssertEqual(toolsResult.tools.count, 87,
-                       "Tools list must contain 6 IPC + 70 LSP + 3 terminal_* + 7 Cockpit + 1 usage_* = 87 tools")
+        XCTAssertEqual(toolsResult.tools.count, 88,
+                       "Tools list must contain 6 IPC + 70 LSP + 3 terminal_* + 8 Cockpit + 1 usage_* = 88 tools")
     }
 
     // ==================== ack_messages removed; receive is ====================
@@ -819,7 +819,7 @@ final class MCPProtocolTests: XCTestCase {
 
     /// The default text has 9 paragraphs without a peer and 10 with one, the
     /// only paragraph naming agent_status is the ungated one starting "Use
-    /// pane_list, agent_status, pane_split and tab_create", and the gated
+    /// pane_list, agent_status, pane_split, tab_create and tab_move", and the gated
     /// pane_run / pane_send_keys / palette_execute paragraph does not name it.
     func test_instructions_cockpitParagraph_mentionsAgentStatus_paragraphCountUnchanged() throws {
         let plain = MCPRouter.instructions.components(separatedBy: "\n\n")
@@ -834,7 +834,7 @@ final class MCPProtocolTests: XCTestCase {
         for paragraphs in [plain, registered] {
             let mentioning = paragraphs.filter { $0.contains("agent_status") }
             XCTAssertEqual(mentioning.count, 1, "exactly one paragraph names agent_status: \(paragraphs)")
-            XCTAssertTrue(mentioning.first?.hasPrefix("Use pane_list, agent_status, pane_split and tab_create") == true,
+            XCTAssertTrue(mentioning.first?.hasPrefix("Use pane_list, agent_status, pane_split, tab_create and tab_move") == true,
                           "agent_status belongs in the ungated Cockpit paragraph: \(mentioning)")
             let execution = paragraphs.filter {
                 $0.contains("pane_run") && $0.contains("pane_send_keys") && $0.contains("palette_execute")
@@ -842,6 +842,28 @@ final class MCPProtocolTests: XCTestCase {
             XCTAssertEqual(execution.count, 1)
             XCTAssertFalse(execution.first?.contains("agent_status") ?? true,
                            "the gated execution paragraph must not name agent_status")
+            XCTAssertFalse(execution.first?.contains("tab_move") ?? true,
+                           "the gated execution paragraph must not name tab_move")
         }
+    }
+
+    func test_allTools_containsTabMove_withExpectedSchema() throws {
+        let tool = try XCTUnwrap(MCPRouter.allTools.first { $0.name == "tab_move" },
+                                 "allTools must advertise tab_move (via MCPCockpitBridge.tools)")
+        XCTAssertEqual(MCPRouter.allTools.filter { $0.name == "tab_move" }.count, 1)
+        XCTAssertTrue(MCPRouter.isCockpitTool(name: "tab_move"))
+
+        let schemaData = try jsonEncoder.encode(tool.inputSchema)
+        let schema = try XCTUnwrap(try JSONSerialization.jsonObject(with: schemaData) as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+        XCTAssertNotNil(properties["tab_id"])
+        XCTAssertNotNil(properties["surface_id"])
+        XCTAssertNotNil(properties["group_name"])
+        XCTAssertNotNil(properties["create_if_missing"])
+        XCTAssertEqual(schema["required"] as? [String], ["group_name"])
+
+        let createIfMissingDesc = try XCTUnwrap(properties["create_if_missing"]?["description"] as? String)
+        XCTAssertTrue(createIfMissingDesc.lowercased().contains("default"),
+                      "create_if_missing's description must state its default: \(createIfMissingDesc)")
     }
 }

@@ -59,9 +59,9 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
         return try! JSONSerialization.data(withJSONObject: dict)
     }
 
-    // MARK: - tools/list: still exactly 87, unaffected by the new catalog
+    // MARK: - tools/list: still exactly 88, unaffected by the new catalog
 
-    func test_postMCP_toolsList_stillReturnsExactly87Tools() async throws {
+    func test_postMCP_toolsList_stillReturnsExactly88Tools() async throws {
         MCPToolGroup.allCases.forEach { MCPToolGroupSettings.setEnabled(true, for: $0) }
         let req = request(path: "/mcp", body: jsonRPC(method: "tools/list"), token: testToken)
         let resp = await server.route(request: req)
@@ -70,7 +70,7 @@ final class CalyxMCPServerLegacyMCPEndpointRegressionTests: XCTestCase {
         let json = try JSONSerialization.jsonObject(with: try XCTUnwrap(resp.body)) as? [String: Any]
         let result = try XCTUnwrap(json?["result"] as? [String: Any])
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 87, "POST /mcp must remain unaffected by the new /calyx-mcp catalog")
+        XCTAssertEqual(tools.count, 88, "POST /mcp must remain unaffected by the new /calyx-mcp catalog")
     }
 
     // MARK: - initialize: protocolVersion and listChanged unchanged
