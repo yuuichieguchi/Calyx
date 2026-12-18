@@ -31,36 +31,41 @@ final class ConfigFileWatcher {
     }
 
     private func startWatching() {
+        // Collect all config paths to watch.
+        var pathsToWatch: Set<String> = []
+
         // Get the config file path from ghostty.
         let ghosttyPath = GhosttyFFI.configOpenPath()
         defer { GhosttyFFI.freeString(ghosttyPath) }
 
-        guard let ptr = ghosttyPath.ptr else {
-            logger.warning("Could not determine ghostty config path")
+        if let ptr = ghosttyPath.ptr {
+            let pathData = Data(bytes: ptr, count: Int(ghosttyPath.len))
+            if let configPath = String(data: pathData, encoding: .utf8),
+               !configPath.isEmpty {
+                pathsToWatch.insert(configPath)
+            }
+        }
+
+        // Also watch every existing standard Ghostty config location (including XDG_CONFIG_HOME
+        // and config.ghostty variants) so edits trigger hot-reload regardless of which path is active.
+        for candidate in GhosttyWindowPaddingReader.defaultGhosttyConfigPaths() {
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                pathsToWatch.insert(candidate.path)
+            }
+        }
+
+        guard !pathsToWatch.isEmpty else {
+            logger.warning("Could not determine any ghostty config path to watch")
             return
         }
 
-        let pathData = Data(bytes: ptr, count: Int(ghosttyPath.len))
-        guard let configPath = String(data: pathData, encoding: .utf8),
-              !configPath.isEmpty else {
-            logger.warning("Empty ghostty config path")
-            return
-        }
-
-        // Collect all config paths to watch.
-        var pathsToWatch: Set<String> = [configPath]
-
-        // Also watch ~/.config/ghostty/config (XDG default location).
-        let xdgPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/ghostty/config").path
-        if FileManager.default.fileExists(atPath: xdgPath) {
-            pathsToWatch.insert(xdgPath)
-        }
-
-        for path in pathsToWatch {
+        var watchedDirs: Set<String> = []
+        for path in pathsToWatch.sorted() {
             watchFile(at: path)
             let dir = (path as NSString).deletingLastPathComponent
-            watchDirectory(at: dir, fileName: (path as NSString).lastPathComponent)
+            if watchedDirs.insert(dir).inserted {
+                watchDirectory(at: dir, fileName: (path as NSString).lastPathComponent)
+            }
         }
 
         logger.info("Watching \(pathsToWatch.count) config path(s)")

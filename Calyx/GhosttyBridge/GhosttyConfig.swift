@@ -63,7 +63,11 @@ final class GhosttyConfigManager {
     }
 
     private static var calyxConfigDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        if let testRoot = CalyxPathRoot.testRoot {
+            return URL(fileURLWithPath: testRoot, isDirectory: true)
+                .appendingPathComponent(".config/calyx", isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/calyx", isDirectory: true)
     }
 

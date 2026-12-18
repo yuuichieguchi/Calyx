@@ -487,7 +487,10 @@ class SurfaceScrollView: NSView {
             lastFlashTime = now
             scrollView.flashScrollers()
         }
-        surfaceView.frame.origin = .zero
+        let targetOrigin = Self.surfaceFrame(for: bounds.size, horizontalPadding: horizontalPadding).origin
+        if surfaceView.frame.origin != targetOrigin {
+            surfaceView.frame.origin = targetOrigin
+        }
     }
 
     // MARK: - Live Scroll (UI → Core)
@@ -500,8 +503,11 @@ class SurfaceScrollView: NSView {
     @objc private func scrollViewDidLiveScroll(_ notification: Notification) {
         isLiveScrolling = true
 
-        // Surface stays at origin; ghostty re-renders the visible content.
-        surfaceView.frame.origin = .zero
+        // Surface keeps its adaptive horizontal x-origin while y stays pinned to 0; ghostty re-renders the visible content.
+        let targetOrigin = Self.surfaceFrame(for: bounds.size, horizontalPadding: horizontalPadding).origin
+        if surfaceView.frame.origin != targetOrigin {
+            surfaceView.frame.origin = targetOrigin
+        }
 
         guard cellHeight > 0 else { return }
 

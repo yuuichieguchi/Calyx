@@ -281,4 +281,40 @@ struct SurfaceScrollViewTests {
         #expect(sut.hitTest(NSPoint(x: 500, y: 200)) === surfaceView)
         #expect(sut.hitTest(NSPoint(x: -10, y: 200)) == nil)
     }
+
+    @Test("scrollbar updates and live scroll preserve horizontal padding origin.x")
+    func scrollbarUpdatesAndLiveScrollPreserveHorizontalPaddingOrigin() {
+        let surfaceView = SurfaceView(frame: .zero)
+        let sut = SurfaceScrollView(surfaceView: surfaceView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 400),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = sut
+        sut.frame = NSRect(x: 0, y: 0, width: 1000, height: 400)
+        sut.setHorizontalPadding(HorizontalPadding(left: 200, right: 200))
+        sut.layoutSubtreeIfNeeded()
+        #expect(surfaceView.frame.origin == NSPoint(x: 200, y: 0))
+
+        // Set cellHeight via notification so scrollbar updates flush via flushScrollbarUIUpdate()
+        NotificationCenter.default.post(
+            name: .ghosttyCellSizeChange,
+            object: surfaceView,
+            userInfo: ["height": 32.0]
+        )
+        surfaceView.scrollbarUpdateHandler?(
+            GhosttySurfaceController.ScrollbarState(total: 100, offset: 20, len: 24)
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(surfaceView.frame.origin == NSPoint(x: 200, y: 0))
+
+        // Simulate live scroll notification (scrollViewDidLiveScroll)
+        NotificationCenter.default.post(
+            name: NSScrollView.didLiveScrollNotification,
+            object: sut.scrollView
+        )
+        #expect(surfaceView.frame.origin == NSPoint(x: 200, y: 0))
+    }
 }
