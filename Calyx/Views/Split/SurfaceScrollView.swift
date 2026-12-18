@@ -97,6 +97,37 @@ class SurfaceScrollView: NSView {
         lastFlashTime == 0 || now - lastFlashTime > interval
     }
 
+    /// Calculate the surface frame inset by adaptive horizontal padding.
+    static func surfaceFrame(for contentSize: CGSize, horizontalPadding: HorizontalPadding) -> NSRect {
+        guard contentSize.width > 0, contentSize.height > 0 else {
+            return NSRect(
+                x: 0,
+                y: 0,
+                width: max(0, contentSize.width),
+                height: max(0, contentSize.height)
+            )
+        }
+
+        let minWidth = min(contentSize.width, 1)
+        let maxTotal = max(0, contentSize.width - minWidth)
+        var left = max(0, horizontalPadding.left)
+        var right = max(0, horizontalPadding.right)
+        let total = left + right
+
+        if total > maxTotal, total > 0 {
+            let scale = maxTotal / total
+            left = (left * scale).rounded(.down)
+            right = min((right * scale).rounded(.down), max(0, maxTotal - left))
+        }
+
+        return NSRect(
+            x: left,
+            y: 0,
+            width: max(minWidth, contentSize.width - left - right),
+            height: contentSize.height
+        )
+    }
+
     // MARK: - Instance Properties
 
     let scrollView = OverlayScrollView()
@@ -126,6 +157,9 @@ class SurfaceScrollView: NSView {
     private var endSearchObserver: NSObjectProtocol?
     private var searchTotalObserver: NSObjectProtocol?
     private var searchSelectedObserver: NSObjectProtocol?
+
+    /// Dynamic horizontal padding applied around `surfaceView`.
+    private(set) var horizontalPadding: HorizontalPadding = .zero
 
     /// True while the in-terminal search bar is presented. Used by
     /// `SurfaceView.validateMenuItem` to gate Find Next / Find Previous.
@@ -192,6 +226,11 @@ class SurfaceScrollView: NSView {
     }
 
     override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === self ? surfaceView : hit
+    }
 
     // MARK: - Setup
 
@@ -298,6 +337,29 @@ class SurfaceScrollView: NSView {
 
     // MARK: - Layout
 
+    func setHorizontalPadding(_ padding: HorizontalPadding) {
+        guard padding != horizontalPadding else { return }
+        horizontalPadding = padding
+        needsLayout = true
+        if bounds.width > 0, bounds.height > 0 {
+            synchronizeLayout()
+        }
+    }
+
+    @discardableResult
+    func updateHorizontalPaddingWithoutLayout(_ padding: HorizontalPadding) -> Bool {
+        guard padding != horizontalPadding else { return false }
+        horizontalPadding = padding
+        return true
+    }
+
+    func synchronizeLayoutNow() {
+        needsLayout = true
+        if bounds.width > 0, bounds.height > 0 {
+            synchronizeLayout()
+        }
+    }
+
     override func layout() {
         super.layout()
 
@@ -325,8 +387,11 @@ class SurfaceScrollView: NSView {
         // ScrollView fills our entire bounds
         scrollView.frame = bounds
 
-        // Surface view matches our content size (viewport)
-        surfaceView.frame.size = contentSize
+        // Surface view matches our content size (viewport) inset by horizontal padding
+        let targetFrame = Self.surfaceFrame(for: contentSize, horizontalPadding: horizontalPadding)
+        if surfaceView.frame != targetFrame {
+            surfaceView.frame = targetFrame
+        }
 
         // Update document height if we have scrollbar data
         if lastKnownTotal > 0, cellHeight > 0 {
@@ -349,9 +414,6 @@ class SurfaceScrollView: NSView {
                 height: contentSize.height
             )
         }
-
-        // Surface is a sibling of scrollView (not inside it), so it stays at origin.
-        surfaceView.frame.origin = .zero
 
         layoutSearchBar()
     }

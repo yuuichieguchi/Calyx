@@ -97,6 +97,15 @@ final class GhosttyConfigManager {
         removeConfigKeys(["cursor-click-to-move"], from: text)
     }
 
+    /// The horizontal padding parsed from Ghostty's user config (before any
+    /// runtime suppression for adaptive layout).
+    private(set) var configuredHorizontalPadding: HorizontalPadding
+
+    /// The horizontal padding baked into Ghostty surfaces for this config.
+    var ghosttyHorizontalPadding: HorizontalPadding {
+        AdaptiveHorizontalPadding.ghosttyBakedPadding(for: configuredHorizontalPadding)
+    }
+
     /// The underlying ghostty configuration handle.
     nonisolated(unsafe) private(set) var config: ghostty_config_t? = nil {
         didSet {
@@ -123,11 +132,16 @@ final class GhosttyConfigManager {
     // MARK: - Initialization
 
     init() {
-        self.config = Self.loadDefaultConfig()
+        let padding = GhosttyWindowPaddingReader.readDefault(glassPresetURL: Self.calyxGlassPresetURL)
+        self.configuredHorizontalPadding = padding
+        self.config = Self.loadDefaultConfig(
+            suppressGhosttyHorizontalPadding: AdaptiveHorizontalPadding.needsAdaptivePadding(padding)
+        )
     }
 
     /// Initialize with a clone of an existing config.
-    init(clone source: ghostty_config_t) {
+    init(clone source: ghostty_config_t, configuredHorizontalPadding: HorizontalPadding = .ghosttyDefault) {
+        self.configuredHorizontalPadding = configuredHorizontalPadding
         self.config = GhosttyFFI.configClone(source)
     }
 
@@ -144,7 +158,7 @@ final class GhosttyConfigManager {
 
     /// Creates a new configuration, loads default files, finalizes, and checks diagnostics.
     /// - Returns: A finalized ghostty_config_t, or nil on failure.
-    static func loadDefaultConfig() -> ghostty_config_t? {
+    static func loadDefaultConfig(suppressGhosttyHorizontalPadding: Bool = false) -> ghostty_config_t? {
         guard let cfg = GhosttyFFI.configNew() else {
             logger.critical("ghostty_config_new failed")
             return nil
@@ -168,7 +182,7 @@ final class GhosttyConfigManager {
         }
 
         // Load runtime override last so UI slider state always wins.
-        applyRuntimeOverrides(cfg)
+        applyRuntimeOverrides(cfg, suppressGhosttyHorizontalPadding: suppressGhosttyHorizontalPadding)
 
         // Finalize makes defaults available.
         GhosttyFFI.configFinalize(cfg)
@@ -199,7 +213,8 @@ final class GhosttyConfigManager {
         opacityCells: Bool,
         preset: String,
         customHex: String,
-        reduceTransparency: Bool = false
+        reduceTransparency: Bool = false,
+        suppressGhosttyHorizontalPadding: Bool = false
     ) -> String {
         let effectiveOpacity = reduceTransparency ? 1.0 : max(0.0, min(1.0, glassOpacity))
         let text = """
@@ -224,10 +239,16 @@ final class GhosttyConfigManager {
         ) {
             finalText += "\n\(fgLine)"
         }
+        if suppressGhosttyHorizontalPadding {
+            finalText += "\nwindow-padding-x = 0"
+        }
         return finalText
     }
 
-    private static func applyRuntimeOverrides(_ cfg: ghostty_config_t) {
+    private static func applyRuntimeOverrides(
+        _ cfg: ghostty_config_t,
+        suppressGhosttyHorizontalPadding: Bool = false
+    ) {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: calyxConfigDir, withIntermediateDirectories: true)
@@ -238,7 +259,8 @@ final class GhosttyConfigManager {
                 opacityCells: UserDefaults.standard.bool(forKey: "terminalGlassOpacityCells"),
                 preset: UserDefaults.standard.string(forKey: "themeColorPreset") ?? "original",
                 customHex: UserDefaults.standard.string(forKey: "themeColorCustomHex") ?? ThemeColorPreset.defaultCustomHex,
-                reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+                suppressGhosttyHorizontalPadding: suppressGhosttyHorizontalPadding
             )
 
             try (finalText + "\n").write(to: calyxRuntimeOverrideURL, atomically: true, encoding: .utf8)
@@ -362,10 +384,14 @@ final class GhosttyConfigManager {
     /// - Returns: `true` if the reload succeeded.
     @discardableResult
     func reload() -> Bool {
-        guard let newConfig = Self.loadDefaultConfig() else {
+        let padding = GhosttyWindowPaddingReader.readDefault(glassPresetURL: Self.calyxGlassPresetURL)
+        guard let newConfig = Self.loadDefaultConfig(
+            suppressGhosttyHorizontalPadding: AdaptiveHorizontalPadding.needsAdaptivePadding(padding)
+        ) else {
             logger.error("Failed to reload configuration")
             return false
         }
+        self.configuredHorizontalPadding = padding
         self.config = newConfig
         return true
     }

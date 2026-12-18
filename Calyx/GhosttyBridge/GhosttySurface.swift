@@ -176,6 +176,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
             return nil
         }
         self.surface = newSurface
+        view.ghosttyHorizontalPadding = GhosttyAppController.shared.configManager.ghosttyHorizontalPadding
 
         // Set the display ID if we have a window on a screen.
         if let screen = view.window?.screen {

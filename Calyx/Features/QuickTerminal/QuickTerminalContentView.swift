@@ -31,7 +31,8 @@ struct QuickTerminalContentView: View {
             TerminalContainerView(
                 splitContainerView: splitContainerView,
                 reduceTransparency: reduceTransparency,
-                glassOpacity: glassOpacity
+                glassOpacity: glassOpacity,
+                configuredHorizontalPadding: ghosttyProvider.configuredHorizontalPadding
             )
             .padding(.leading, 8)
         }

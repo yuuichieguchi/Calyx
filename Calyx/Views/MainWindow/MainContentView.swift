@@ -240,7 +240,8 @@ struct MainContentView: View {
                                             style: paneLayoutStyle
                                         ),
                                         palette: PaneCardPalette.make(themeColor: themeColor, terminalForeground: ghosttyProvider.ghosttyForeground),
-                                        paneLayoutStyle: paneLayoutStyle
+                                        paneLayoutStyle: paneLayoutStyle,
+                                        configuredHorizontalPadding: ghosttyProvider.configuredHorizontalPadding
                                     )
                                     .onDrop(of: [.fileURL], delegate: TerminalDropDelegate(splitContainerView: splitContainerView))
                                     .layoutPriority(1)
@@ -430,6 +431,7 @@ struct TerminalContainerView: NSViewRepresentable {
     var contentInsets: NSEdgeInsets = NSEdgeInsetsZero
     var palette: PaneCardPalette = .initial
     var paneLayoutStyle: PaneLayoutStyle = .lines
+    var configuredHorizontalPadding: HorizontalPadding = .zero
 
     func makeNSView(context: Context) -> NSView {
         TerminalGlassHostView(
@@ -438,7 +440,8 @@ struct TerminalContainerView: NSViewRepresentable {
             glassOpacity: glassOpacity,
             contentInsets: contentInsets,
             palette: palette,
-            paneLayoutStyle: paneLayoutStyle
+            paneLayoutStyle: paneLayoutStyle,
+            configuredHorizontalPadding: configuredHorizontalPadding
         )
     }
 
@@ -450,7 +453,8 @@ struct TerminalContainerView: NSViewRepresentable {
             glassOpacity: glassOpacity,
             contentInsets: contentInsets,
             palette: palette,
-            paneLayoutStyle: paneLayoutStyle
+            paneLayoutStyle: paneLayoutStyle,
+            configuredHorizontalPadding: configuredHorizontalPadding
         )
     }
 }
@@ -464,7 +468,8 @@ private final class TerminalGlassHostView: NSView {
         glassOpacity: Double,
         contentInsets: NSEdgeInsets,
         palette: PaneCardPalette,
-        paneLayoutStyle: PaneLayoutStyle
+        paneLayoutStyle: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding
     ) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -475,7 +480,8 @@ private final class TerminalGlassHostView: NSView {
             glassOpacity: glassOpacity,
             contentInsets: contentInsets,
             palette: palette,
-            paneLayoutStyle: paneLayoutStyle
+            paneLayoutStyle: paneLayoutStyle,
+            configuredHorizontalPadding: configuredHorizontalPadding
         )
     }
 
@@ -490,10 +496,12 @@ private final class TerminalGlassHostView: NSView {
         glassOpacity: Double,
         contentInsets: NSEdgeInsets,
         palette: PaneCardPalette,
-        paneLayoutStyle: PaneLayoutStyle
+        paneLayoutStyle: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding
     ) {
         splitContainerView.apply(style: paneLayoutStyle, contentInsets: contentInsets)
         splitContainerView.palette = palette
+        splitContainerView.configuredHorizontalPadding = configuredHorizontalPadding
         if splitContainerView.superview !== self {
             splitContainerView.removeFromSuperview()
             splitContainerView.translatesAutoresizingMaskIntoConstraints = false
