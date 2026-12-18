@@ -69,6 +69,13 @@ class SplitContainerView: NSView {
         }
     }
 
+    var configuredHorizontalPadding: HorizontalPadding = .zero {
+        didSet {
+            guard oldValue != configuredHorizontalPadding else { return }
+            relayoutInPlace()
+        }
+    }
+
     init(registry: SurfaceRegistry, style: PaneLayoutStyle = .lines) {
         self.registry = registry
         self.appearanceStyle = style
@@ -168,7 +175,7 @@ class SplitContainerView: NSView {
                 }
             }
         } else if let zoomID = currentTree.effectiveZoomedLeafID {
-            layoutNode(.leaf(id: zoomID), in: contentRect)
+            layoutNode(.leaf(id: zoomID), in: contentRect, tabWidth: contentRect.width)
             for (id, card) in cards {
                 card.isHidden = (id != zoomID)
             }
@@ -176,7 +183,7 @@ class SplitContainerView: NSView {
                 dock.isHidden = true
             }
         } else {
-            layoutNode(root, in: contentRect)
+            layoutNode(root, in: contentRect, tabWidth: contentRect.width)
             for (_, card) in cards {
                 card.isHidden = false
             }
@@ -216,10 +223,27 @@ class SplitContainerView: NSView {
         }
     }
 
-    private func layoutDockedLeaf(_ leafID: UUID, card: PaneCardView, dock: NSView, in rect: CGRect) {
+    private func applyCardLayout(_ frame: CGRect, card: PaneCardView, tabWidth: CGFloat) {
+        let padding = AdaptiveHorizontalPadding.appKitInsets(
+            configured: configuredHorizontalPadding,
+            ghosttyBaked: card.scrollWrapper.surfaceView.ghosttyHorizontalPadding,
+            paneWidth: frame.width,
+            tabWidth: tabWidth
+        )
+        let sizeWillChange = card.frame.size != frame.size
+        let paddingChanged = card.scrollWrapper.updateHorizontalPaddingWithoutLayout(padding)
+        if card.frame != frame {
+            card.frame = frame
+        }
+        if paddingChanged, !sizeWillChange {
+            card.scrollWrapper.synchronizeLayoutNow()
+        }
+    }
+
+    private func layoutDockedLeaf(_ leafID: UUID, card: PaneCardView, dock: NSView, in rect: CGRect, tabWidth: CGFloat) {
         let dockWidth = dockWidths[leafID] ?? MCPAppDockLayout.defaultDockWidth(leafWidth: rect.width)
         let split = MCPAppDockLayout.split(leafRect: rect, dockWidth: dockWidth)
-        card.frame = split.terminalRect
+        applyCardLayout(split.terminalRect, card: card, tabWidth: tabWidth)
         dock.frame = split.dockRect
         dock.isHidden = false
         if card.superview !== self {
@@ -298,7 +322,7 @@ class SplitContainerView: NSView {
         }
     }
 
-    private func layoutNode(_ node: SplitNode, in rect: CGRect) {
+    private func layoutNode(_ node: SplitNode, in rect: CGRect, tabWidth: CGFloat) {
         switch node {
         case .leaf(let id):
             guard let surfaceView = registry.view(for: id) else { return }
@@ -308,11 +332,9 @@ class SplitContainerView: NSView {
                 card.autoresizingMask = []
             }
             if let dock = docks[id] {
-                layoutDockedLeaf(id, card: card, dock: dock, in: rect)
+                layoutDockedLeaf(id, card: card, dock: dock, in: rect, tabWidth: tabWidth)
             } else {
-                if card.frame != rect {
-                    card.frame = rect
-                }
+                applyCardLayout(rect, card: card, tabWidth: tabWidth)
                 if card.superview !== self {
                     addSubview(card)
                 }
@@ -320,9 +342,9 @@ class SplitContainerView: NSView {
 
         case .split(let data):
             let rects = PaneLayoutGeometry.splitRects(in: rect, ratio: data.ratio, direction: data.direction, style: style)
-            layoutNode(data.first, in: rects.first)
+            layoutNode(data.first, in: rects.first, tabWidth: tabWidth)
             placeDivider(direction: data.direction, frame: rects.separator, splitData: data, splitRect: rect)
-            layoutNode(data.second, in: rects.second)
+            layoutNode(data.second, in: rects.second, tabWidth: tabWidth)
         }
     }
 

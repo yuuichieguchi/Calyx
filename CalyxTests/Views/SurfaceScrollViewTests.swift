@@ -247,4 +247,38 @@ struct SurfaceScrollViewTests {
 
         #expect(sut.scrollView.scrollerStyle == .overlay)
     }
+
+    // MARK: - Adaptive Horizontal Padding Frame & Hit Testing
+
+    @Test("surfaceFrame insets horizontally and clamps safely on narrow widths")
+    func surfaceFrameInsetAndClamp() {
+        let normal = SurfaceScrollView.surfaceFrame(
+            for: CGSize(width: 1400, height: 600),
+            horizontalPadding: HorizontalPadding(left: 310, right: 310)
+        )
+        #expect(normal == NSRect(x: 310, y: 0, width: 780, height: 600))
+
+        let clamped = SurfaceScrollView.surfaceFrame(
+            for: CGSize(width: 20, height: 100),
+            horizontalPadding: HorizontalPadding(left: 30, right: 30)
+        )
+        #expect(clamped.width >= 1)
+        #expect(clamped.maxX <= 20)
+        #expect(clamped.height == 100)
+    }
+
+    @Test("hitTest forwards clicks in left/right horizontal padding margins to surfaceView")
+    func hitTestForwardsPaddingMarginsToSurfaceView() {
+        let surfaceView = SurfaceView(frame: .zero)
+        let sut = SurfaceScrollView(surfaceView: surfaceView)
+        sut.frame = NSRect(x: 0, y: 0, width: 1000, height: 400)
+        sut.setHorizontalPadding(HorizontalPadding(left: 200, right: 200))
+        sut.layoutSubtreeIfNeeded()
+
+        #expect(surfaceView.frame == NSRect(x: 200, y: 0, width: 600, height: 400))
+        #expect(sut.hitTest(NSPoint(x: 50, y: 200)) === surfaceView)
+        #expect(sut.hitTest(NSPoint(x: 950, y: 200)) === surfaceView)
+        #expect(sut.hitTest(NSPoint(x: 500, y: 200)) === surfaceView)
+        #expect(sut.hitTest(NSPoint(x: -10, y: 200)) == nil)
+    }
 }

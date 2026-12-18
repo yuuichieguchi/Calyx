@@ -14,6 +14,7 @@ final class GhosttyThemeProvider {
     private(set) var ghosttyBackground: NSColor = ThemeColorPreset.ghostty.color
     private(set) var ghosttyForeground: NSColor = .white
     private(set) var splitDividerColor: NSColor? = nil
+    private(set) var configuredHorizontalPadding: HorizontalPadding = .ghosttyDefault
     @ObservationIgnored private var observer: Any?
 
     private init() {
@@ -32,6 +33,7 @@ final class GhosttyThemeProvider {
     }
 
     private func refreshFromConfig() {
+        configuredHorizontalPadding = GhosttyAppController.shared.configManager.configuredHorizontalPadding
         guard let raw = GhosttyAppController.shared.configManager.getColor("background") else {
             ghosttyBackground = ThemeColorPreset.ghostty.color
             ghosttyForeground = .white

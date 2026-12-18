@@ -2040,7 +2040,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         return PaneLayoutGeometry.singleTerminalSize(
             containerBounds: layout.bounds,
             insets: layout.insets,
-            style: layout.style
+            style: layout.style,
+            configuredHorizontalPadding: splitContainerView?.configuredHorizontalPadding ?? .zero,
+            ghosttyHorizontalPadding: GhosttyAppController.shared.configManager.ghosttyHorizontalPadding
         )
     }
 
@@ -2050,7 +2052,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             for: tree,
             containerBounds: layout.bounds,
             insets: layout.insets,
-            style: layout.style
+            style: layout.style,
+            configuredHorizontalPadding: splitContainerView?.configuredHorizontalPadding ?? .zero,
+            ghosttyHorizontalPadding: GhosttyAppController.shared.configManager.ghosttyHorizontalPadding
         )
     }
 
@@ -2066,7 +2070,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             direction: direction,
             containerBounds: layout.bounds,
             insets: layout.insets,
-            style: layout.style
+            style: layout.style,
+            configuredHorizontalPadding: splitContainerView?.configuredHorizontalPadding ?? .zero,
+            ghosttyHorizontalPadding: GhosttyAppController.shared.configManager.ghosttyHorizontalPadding
         )
     }
 
@@ -4251,12 +4257,21 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// `!isRestoring`) so that contract lives in exactly one place; a
     /// failed `setupTerminalSurface` (no surface ever created) is a safe
     /// no-op via the `tab.registry.view(for:)` lookup below.
+    private func initialSizeExtraWidth(for surfaceView: SurfaceView) -> CGFloat {
+        guard surfaceView.surfaceController != nil else { return 0 }
+        return AdaptiveHorizontalPadding.initialSizeExtraWidth(
+            configured: GhosttyThemeProvider.shared.configuredHorizontalPadding,
+            ghosttyBaked: surfaceView.ghosttyHorizontalPadding
+        )
+    }
+
     private func applyPendingInitialSizeFromFirstSurface() {
         guard let tab = activeTab,
               let leafID = tab.splitTree.allLeafIDs().first,
               let surfaceView = tab.registry.view(for: leafID),
               let size = surfaceView.initialSize else { return }
-        applyInitialSize(size)
+        let extraWidth = initialSizeExtraWidth(for: surfaceView)
+        applyInitialSize(NSSize(width: size.width + extraWidth, height: size.height))
     }
 
     @objc private func handleInitialSizeNotification(_ notification: Notification) {
@@ -4264,7 +4279,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         guard findTab(for: surfaceView) != nil else { return }
         guard let width = notification.userInfo?["width"] as? UInt32,
               let height = notification.userInfo?["height"] as? UInt32 else { return }
-        applyInitialSize(NSSize(width: CGFloat(width), height: CGFloat(height)))
+        let extraWidth = initialSizeExtraWidth(for: surfaceView)
+        applyInitialSize(NSSize(width: CGFloat(width) + extraWidth, height: CGFloat(height)))
     }
 
     func processRendererHealth(surfaceView: SurfaceView, healthy: Bool) {

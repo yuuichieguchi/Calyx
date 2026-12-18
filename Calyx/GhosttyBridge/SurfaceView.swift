@@ -36,6 +36,9 @@ class SurfaceView: NSView {
     /// The surface controller managing the ghostty surface for this view.
     var surfaceController: GhosttySurfaceController?
 
+    /// The horizontal padding baked into Ghostty's surface at creation time.
+    var ghosttyHorizontalPadding: HorizontalPadding = .zero
+
     /// The current title of the surface as set by the terminal.
     private(set) var title: String = ""
 

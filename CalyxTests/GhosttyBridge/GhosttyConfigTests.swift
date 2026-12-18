@@ -762,3 +762,34 @@ struct GhosttyAppControllerAccessibilityObserverTests {
         #expect(reloadCount == 1)
     }
 }
+
+@MainActor
+@Suite("GhosttyConfigManager.runtimeOverrideText horizontal padding Tests")
+struct GhosttyConfigRuntimeOverrideHorizontalPaddingTests {
+
+    @Test("suppressGhosttyHorizontalPadding false omits window-padding-x")
+    func defaultOmitsWindowPaddingX() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "ghostty",
+            customHex: "#AABBCC",
+            suppressGhosttyHorizontalPadding: false
+        )
+        let lines = result.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(!lines.contains(where: { $0.hasPrefix("window-padding-x") }))
+    }
+
+    @Test("suppressGhosttyHorizontalPadding true appends window-padding-x = 0")
+    func suppressEmitsZeroWindowPaddingX() {
+        let result = GhosttyConfigManager.runtimeOverrideText(
+            glassOpacity: 0.7,
+            opacityCells: false,
+            preset: "ghostty",
+            customHex: "#AABBCC",
+            suppressGhosttyHorizontalPadding: true
+        )
+        let lines = result.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.contains("window-padding-x = 0"))
+    }
+}

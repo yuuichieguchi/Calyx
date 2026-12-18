@@ -205,7 +205,10 @@ final class GhosttyAppController {
     }
 
     func adoptAppliedConfig(_ config: ghostty_config_t) {
-        configManager = GhosttyConfigManager(clone: config)
+        configManager = GhosttyConfigManager(
+            clone: config,
+            configuredHorizontalPadding: configManager.configuredHorizontalPadding
+        )
     }
 
     /// Request the surface to close.

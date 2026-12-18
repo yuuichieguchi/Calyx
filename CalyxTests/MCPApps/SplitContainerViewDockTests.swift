@@ -609,4 +609,55 @@ final class SplitContainerViewDockTests: XCTestCase {
         fixture.container.setFullscreen(false, forLeaf: leafID)
         XCTAssertEqual(dock.frame, CGRect(x: 600, y: 0, width: 200, height: 600))
     }
+
+    // MARK: - Adaptive Horizontal Padding Integration
+
+    func test_adaptiveHorizontalPadding_adaptsForDockSplitAndZoom() throws {
+        let registry = SurfaceRegistry()
+        let container = SplitContainerView(registry: registry)
+        container.frame = NSRect(x: 0, y: 0, width: 1400, height: 600)
+        container.configuredHorizontalPadding = HorizontalPadding(left: 310, right: 310)
+        container.layoutSubtreeIfNeeded()
+
+        let leafA = UUID()
+        let leafB = UUID()
+        let viewA = registerLeaf(leafA, in: registry)
+        registerLeaf(leafB, in: registry)
+
+        // 1. Single leaf full width: exact 310pt padding on each side -> 780pt surface width.
+        container.updateLayout(tree: singleLeafTree(leafA))
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(viewA.frame.origin.x, 310, accuracy: 0.01)
+        XCTAssertEqual(viewA.frame.width, 780, accuracy: 0.01)
+
+        // 2. Attach dock (40%): surface width remains ~780pt and left padding shrinks to ~30pt.
+        let dock = NSView()
+        container.attachDock(dock, toLeaf: leafA)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(viewA.frame.width, 780, accuracy: 2.0)
+        XCTAssertEqual(viewA.frame.origin.x, 30, accuracy: 1.0)
+
+        // 3. Detach dock: restores 310pt padding and 780pt width.
+        container.detachDock(fromLeaf: leafA)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(viewA.frame.origin.x, 310, accuracy: 0.01)
+        XCTAssertEqual(viewA.frame.width, 780, accuracy: 0.01)
+
+        // 4. Horizontal 50/50 split: each leaf floors at 8pt padding on each side.
+        container.updateLayout(tree: twoLeafTree(first: leafA, second: leafB, zoomed: nil))
+        container.layoutSubtreeIfNeeded()
+        let cardA = try XCTUnwrap(card(for: leafA, in: Fixture(registry: registry, container: container)))
+        let cardB = try XCTUnwrap(card(for: leafB, in: Fixture(registry: registry, container: container)))
+        let viewB = try XCTUnwrap(registry.view(for: leafB))
+        XCTAssertEqual(viewA.frame.origin.x, 8, accuracy: 0.01)
+        XCTAssertEqual(viewA.frame.width, cardA.bounds.width - 16, accuracy: 0.01)
+        XCTAssertEqual(viewB.frame.origin.x, 8, accuracy: 0.01)
+        XCTAssertEqual(viewB.frame.width, cardB.bounds.width - 16, accuracy: 0.01)
+
+        // 5. Zoom leaf A in horizontal split: restores 310pt padding and 780pt width.
+        container.updateLayout(tree: twoLeafTree(first: leafA, second: leafB, zoomed: leafA))
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(viewA.frame.origin.x, 310, accuracy: 0.01)
+        XCTAssertEqual(viewA.frame.width, 780, accuracy: 0.01)
+    }
 }

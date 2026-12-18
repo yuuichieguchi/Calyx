@@ -156,28 +156,45 @@ enum PaneLayoutGeometry {
     static func singleTerminalSize(
         containerBounds: CGRect,
         insets: NSEdgeInsets,
-        style: PaneLayoutStyle
+        style: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding = .zero,
+        ghosttyHorizontalPadding: HorizontalPadding = .zero
     ) -> NSSize? {
         guard containerBounds.width > 0, containerBounds.height > 0 else { return nil }
         let rect = contentRect(bounds: containerBounds, insets: insets)
         let size = cardInterior(size: rect.size, style: style).terminal.size
         guard size.width > 0, size.height > 0 else { return nil }
-        return size
+        let padding = AdaptiveHorizontalPadding.appKitInsets(
+            configured: configuredHorizontalPadding,
+            ghosttyBaked: ghosttyHorizontalPadding,
+            paneWidth: size.width,
+            tabWidth: rect.width
+        )
+        return NSSize(
+            width: max(min(size.width, 1), size.width - padding.total),
+            height: size.height
+        )
     }
 
     static func leafTerminalSizes(
         for tree: SplitTree,
         containerBounds: CGRect,
         insets: NSEdgeInsets,
-        style: PaneLayoutStyle
+        style: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding = .zero,
+        ghosttyHorizontalPadding: HorizontalPadding = .zero
     ) -> [UUID: NSSize] {
         guard containerBounds.width > 0, containerBounds.height > 0,
               let root = tree.root else { return [:] }
+        let rect = contentRect(bounds: containerBounds, insets: insets)
         var result: [UUID: NSSize] = [:]
         collectLeafTerminalSizes(
             node: root,
-            in: contentRect(bounds: containerBounds, insets: insets),
+            in: rect,
+            tabWidth: rect.width,
             style: style,
+            configuredHorizontalPadding: configuredHorizontalPadding,
+            ghosttyHorizontalPadding: ghosttyHorizontalPadding,
             into: &result
         )
         return result
@@ -189,7 +206,9 @@ enum PaneLayoutGeometry {
         direction: SplitDirection,
         containerBounds: CGRect,
         insets: NSEdgeInsets,
-        style: PaneLayoutStyle
+        style: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding = .zero,
+        ghosttyHorizontalPadding: HorizontalPadding = .zero
     ) -> NSSize? {
         guard tree.allLeafIDs().contains(targetLeafID) else { return nil }
         let placeholderID = UUID()
@@ -198,26 +217,56 @@ enum PaneLayoutGeometry {
             for: previewTree,
             containerBounds: containerBounds,
             insets: insets,
-            style: style
+            style: style,
+            configuredHorizontalPadding: configuredHorizontalPadding,
+            ghosttyHorizontalPadding: ghosttyHorizontalPadding
         )[placeholderID]
     }
 
     private static func collectLeafTerminalSizes(
         node: SplitNode,
         in rect: CGRect,
+        tabWidth: CGFloat,
         style: PaneLayoutStyle,
+        configuredHorizontalPadding: HorizontalPadding,
+        ghosttyHorizontalPadding: HorizontalPadding,
         into result: inout [UUID: NSSize]
     ) {
         switch node {
         case .leaf(let id):
             let size = cardInterior(size: rect.size, style: style).terminal.size
             if size.width > 0, size.height > 0 {
-                result[id] = size
+                let padding = AdaptiveHorizontalPadding.appKitInsets(
+                    configured: configuredHorizontalPadding,
+                    ghosttyBaked: ghosttyHorizontalPadding,
+                    paneWidth: size.width,
+                    tabWidth: tabWidth
+                )
+                result[id] = NSSize(
+                    width: max(min(size.width, 1), size.width - padding.total),
+                    height: size.height
+                )
             }
         case .split(let data):
             let rects = splitRects(in: rect, ratio: data.ratio, direction: data.direction, style: style)
-            collectLeafTerminalSizes(node: data.first, in: rects.first, style: style, into: &result)
-            collectLeafTerminalSizes(node: data.second, in: rects.second, style: style, into: &result)
+            collectLeafTerminalSizes(
+                node: data.first,
+                in: rects.first,
+                tabWidth: tabWidth,
+                style: style,
+                configuredHorizontalPadding: configuredHorizontalPadding,
+                ghosttyHorizontalPadding: ghosttyHorizontalPadding,
+                into: &result
+            )
+            collectLeafTerminalSizes(
+                node: data.second,
+                in: rects.second,
+                tabWidth: tabWidth,
+                style: style,
+                configuredHorizontalPadding: configuredHorizontalPadding,
+                ghosttyHorizontalPadding: ghosttyHorizontalPadding,
+                into: &result
+            )
         }
     }
 }
