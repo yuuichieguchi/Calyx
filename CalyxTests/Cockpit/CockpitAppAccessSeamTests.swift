@@ -499,6 +499,201 @@ final class CockpitAppAccessSeamTests: XCTestCase {
         XCTAssertEqual(f.session.groups.map(\.name), ["Alpha", "Beta"],
                        "rejected closing tabs must never leave behind a newly created empty group")
     }
+
+    // MARK: - Nested tab groups (issue #62)
+
+    private let dummyAppForNested: ghostty_app_t = UnsafeMutableRawPointer(bitPattern: 1)!
+
+    func test_cockpitCreateTab_withParentGroup_createsAndDisambiguatesNestedGroups_preservingCollapse() throws {
+        let f = makeMultiGroupController()
+        f.groupA.name = "Auto Order Entry"
+        f.groupB.name = "Inventory Sync"
+        f.controller._createManagedSurfaceHookForTesting = { UUID() }
+
+        let created1 = try f.controller.cockpitCreateTab(
+            groupName: "Agents",
+            parentGroupName: "Auto Order Entry",
+            cwd: nil,
+            app: dummyAppForNested
+        )
+        XCTAssertEqual(created1.groupName, "Agents")
+        XCTAssertEqual(created1.parentGroupName, "Auto Order Entry")
+        let agentsA = try XCTUnwrap(f.session.childGroups(of: f.groupA.id).first)
+
+        // Collapse both parent and child; creating another tab must preserve collapse (I7).
+        f.groupA.isCollapsed = true
+        agentsA.isCollapsed = true
+        let created2 = try f.controller.cockpitCreateTab(
+            groupName: "Agents",
+            parentGroupName: "Auto Order Entry",
+            cwd: nil,
+            app: dummyAppForNested
+        )
+        XCTAssertEqual(created2.parentGroupName, "Auto Order Entry")
+        XCTAssertEqual(agentsA.tabs.count, 2)
+        XCTAssertTrue(f.groupA.isCollapsed, "cockpitCreateTab must not expand collapsed parent group")
+        XCTAssertTrue(agentsA.isCollapsed, "cockpitCreateTab must not expand collapsed nested group")
+
+        // Same subgroup name under a different parent creates a separate subgroup.
+        let created3 = try f.controller.cockpitCreateTab(
+            groupName: "Agents",
+            parentGroupName: "Inventory Sync",
+            cwd: nil,
+            app: dummyAppForNested
+        )
+        let agentsB = try XCTUnwrap(f.session.childGroups(of: f.groupB.id).first)
+        XCTAssertNotEqual(agentsA.id, agentsB.id)
+        XCTAssertEqual(created3.parentGroupName, "Inventory Sync")
+
+        // Missing parent + child are created together.
+        let created4 = try f.controller.cockpitCreateTab(
+            groupName: "Workers",
+            parentGroupName: "Brand New Project",
+            cwd: nil,
+            app: dummyAppForNested
+        )
+        XCTAssertEqual(created4.parentGroupName, "Brand New Project")
+        XCTAssertEqual(created4.groupName, "Workers")
+        XCTAssertEqual(f.session.topLevelGroups.map(\.name), ["Auto Order Entry", "Inventory Sync", "Brand New Project"])
+
+        // Attempting to nest under a child group throws nestingDepthExceeded without stray groups.
+        let countBefore = f.session.groups.count
+        XCTAssertThrowsError(
+            try f.controller.cockpitCreateTab(
+                groupName: "TooDeep",
+                parentGroupName: "Agents",
+                cwd: nil,
+                app: dummyAppForNested
+            )
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .nestingDepthExceeded("Agents"))
+        }
+        XCTAssertEqual(f.session.groups.count, countBefore)
+    }
+
+    func test_cockpitMoveTab_nestedGroups_preservesCollapseAndDisambiguatesNames() throws {
+        let f = makeMultiGroupController()
+        f.groupA.name = "Project A"
+        f.groupB.name = "Project B"
+        let agentsA = TabGroup(name: "Agents", isCollapsed: true, tabs: [Tab(title: "WA")], parentGroupID: f.groupA.id)
+        let agentsB = TabGroup(name: "Agents", isCollapsed: true, tabs: [Tab(title: "WB")], parentGroupID: f.groupB.id)
+        f.session.addGroup(agentsA)
+        f.session.addGroup(agentsB)
+        f.groupA.isCollapsed = true
+
+        // Move tabA1 into Project A / Agents (both collapsed -> must stay collapsed).
+        let moved1 = try f.controller.cockpitMoveTab(
+            target: .tabID(f.tabA1.id),
+            toGroupNamed: "Agents",
+            parentGroupNamed: "Project A",
+            createIfMissing: false
+        )
+        XCTAssertTrue(moved1.moved)
+        XCTAssertEqual(moved1.fromGroupName, "Project A")
+        XCTAssertNil(moved1.fromParentGroupName)
+        XCTAssertEqual(moved1.groupName, "Agents")
+        XCTAssertEqual(moved1.parentGroupName, "Project A")
+        XCTAssertTrue(f.groupA.isCollapsed)
+        XCTAssertTrue(agentsA.isCollapsed)
+
+        // Moving between Project A / Agents and Project B / Agents (same child name!) really moves.
+        let moved2 = try f.controller.cockpitMoveTab(
+            target: .tabID(f.tabA1.id),
+            toGroupNamed: "Agents",
+            parentGroupNamed: "Project B",
+            createIfMissing: false
+        )
+        XCTAssertTrue(moved2.moved)
+        XCTAssertEqual(moved2.fromParentGroupName, "Project A")
+        XCTAssertEqual(moved2.parentGroupName, "Project B")
+        XCTAssertTrue(agentsB.tabs.contains { $0.id == f.tabA1.id })
+        XCTAssertTrue(agentsB.isCollapsed)
+
+        // Moving parent's sole remaining tab into its own child keeps parent alive.
+        let moved3 = try f.controller.cockpitMoveTab(
+            target: .tabID(f.tabA0.id),
+            toGroupNamed: "Agents",
+            parentGroupNamed: "Project A",
+            createIfMissing: false
+        )
+        XCTAssertTrue(moved3.moved)
+        XCTAssertTrue(f.session.groups.contains { $0.id == f.groupA.id })
+        XCTAssertTrue(f.groupA.tabs.isEmpty)
+
+        // Missing nested group reports "Parent / Child" format in available list.
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(
+                target: .tabID(f.tabA0.id),
+                toGroupNamed: "Missing",
+                parentGroupNamed: "Project A",
+                createIfMissing: false
+            )
+        ) { error in
+            XCTAssertEqual(
+                error as? CockpitAccessError,
+                .groupNotFound(
+                    name: "Project A / Missing",
+                    available: ["Project A", "Project A / Agents", "Project B", "Project B / Agents"]
+                )
+            )
+        }
+
+        // Nesting under a child group is rejected.
+        XCTAssertThrowsError(
+            try f.controller.cockpitMoveTab(
+                target: .tabID(f.tabA0.id),
+                toGroupNamed: "Deep",
+                parentGroupNamed: "Agents",
+                createIfMissing: true
+            )
+        ) { error in
+            XCTAssertEqual(error as? CockpitAccessError, .nestingDepthExceeded("Agents"))
+        }
+    }
+
+    func test_performCreateNewSubgroup_closeGroups_switchToGroup_andRenameHost() throws {
+        let f = makeMultiGroupController()
+        f.controller._createManagedSurfaceHookForTesting = { UUID() }
+        f.groupA.isCollapsed = true
+
+        f.controller.performCreateNewSubgroup(app: dummyAppForNested, underParentID: f.groupA.id)
+
+        XCTAssertFalse(f.groupA.isCollapsed, "Interactive New Subgroup expands its parent")
+        let sub1 = try XCTUnwrap(f.session.childGroups(of: f.groupA.id).first)
+        XCTAssertEqual(f.session.activeGroupID, sub1.id)
+
+        // Creating a second subgroup while sub1 is active places it under the same top-level parent.
+        f.controller.performCreateNewSubgroup(app: dummyAppForNested)
+        let subs = f.session.childGroups(of: f.groupA.id)
+        XCTAssertEqual(subs.count, 2)
+        let sub2 = subs[1]
+
+        // renameHost: active child returns .tabBar even when parent is collapsed;
+        // inactive child returns nil when parent is collapsed and .sidebar when expanded.
+        f.session.showSidebar = true
+        f.session.sidebarMode = .tabs
+        f.groupA.isCollapsed = true
+        XCTAssertEqual(f.controller.renameHost(for: sub2.tabs[0], in: sub2), .tabBar)
+        XCTAssertNil(f.controller.renameHost(for: sub1.tabs[0], in: sub1))
+        f.groupA.isCollapsed = false
+        XCTAssertEqual(f.controller.renameHost(for: sub1.tabs[0], in: sub1), .sidebar)
+
+        // switchToGroup on a 0-direct-tab parent lands on its first non-empty child.
+        f.groupA.tabs.removeAll()
+        f.session.activeGroupID = f.groupB.id
+        f.controller.switchToGroup(id: f.groupA.id)
+        XCTAssertEqual(f.session.activeGroupID, sub1.id)
+
+        // closeGroups .others on sub1 closes only sibling subgroup sub2 (not groupB).
+        f.controller.closeGroups(relativeTo: sub1.id, mode: .others)
+        XCTAssertEqual(f.session.childGroups(of: f.groupA.id).map(\.id), [sub1.id])
+        XCTAssertTrue(f.session.groups.contains { $0.id == f.groupB.id })
+
+        // closeGroups .this on top-level groupA closes groupA and its child sub1 together.
+        f.controller.closeGroups(relativeTo: f.groupA.id, mode: .this)
+        XCTAssertEqual(f.session.groups.map(\.id), [f.groupB.id])
+        XCTAssertEqual(f.session.activeGroupID, f.groupB.id)
+    }
 }
 
 // MARK: - LiveCockpitAppAccess: current-window resolution (no key window)
@@ -588,6 +783,7 @@ final class LiveCockpitAppAccessCurrentWindowTests: XCTestCase {
             let movedBySurface = try access.moveTab(
                 target: .surfaceID(leafB1),
                 groupName: "Dest",
+                parentGroupName: nil,
                 createIfMissing: false
             )
             XCTAssertEqual(movedBySurface.tabID, tabB1.id)
@@ -601,6 +797,7 @@ final class LiveCockpitAppAccessCurrentWindowTests: XCTestCase {
             let movedByTabID = try access.moveTab(
                 target: .tabID(tabB2.id),
                 groupName: "Created",
+                parentGroupName: nil,
                 createIfMissing: true
             )
             XCTAssertEqual(movedByTabID.tabID, tabB2.id)

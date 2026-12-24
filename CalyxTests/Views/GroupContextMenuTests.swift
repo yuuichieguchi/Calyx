@@ -34,6 +34,7 @@ final class GroupContextMenuTests: XCTestCase {
         var close = 0
         var closeOthers = 0
         var closeBelow = 0
+        var newSubgroup = 0
         var rename = 0
         var setColorCalls: [TabGroupColor] = []
     }
@@ -44,6 +45,7 @@ final class GroupContextMenuTests: XCTestCase {
             close: { counters.close += 1 },
             closeOthers: { counters.closeOthers += 1 },
             closeBelow: { counters.closeBelow += 1 },
+            newSubgroup: { counters.newSubgroup += 1 },
             rename: { counters.rename += 1 },
             setColor: { color in counters.setColorCalls.append(color) }
         )
@@ -52,24 +54,22 @@ final class GroupContextMenuTests: XCTestCase {
 
     // MARK: - Structure
 
-    /// By hand, per spec: 6 top-level items, titles at indices 0/1/2/4/5
-    /// exactly as listed, index 3 a separator, `autoenablesItems ==
-    /// false` (so the enabled-state tests below are meaningful --
-    /// AppKit would otherwise override them based on `target`/`action`
-    /// validation).
-    func test_make_sixItemsInOrder_separatorAt3_colorSubmenuAt5_autoenablesOff() {
+    /// By hand, per spec: 7 top-level items, titles at indices 0/1/2/4/5/6
+    /// exactly as listed, index 3 a separator, `autoenablesItems == false`.
+    func test_make_sevenItemsInOrder_separatorAt3_newSubgroupAt4_colorSubmenuAt6_autoenablesOff() {
         let (_, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
 
         XCTAssertFalse(menu.autoenablesItems, "autoenablesItems must be false so enabled flags are set explicitly")
-        XCTAssertEqual(menu.items.count, 6, "Menu must have exactly 6 items")
+        XCTAssertEqual(menu.items.count, 7, "Menu must have exactly 7 items")
         XCTAssertEqual(menu.items[0].title, "Close Group")
         XCTAssertEqual(menu.items[1].title, "Close Other Groups")
         XCTAssertEqual(menu.items[2].title, "Close Groups Below")
         XCTAssertTrue(menu.items[3].isSeparatorItem, "Item at index 3 must be a separator")
-        XCTAssertEqual(menu.items[4].title, "Rename Group...")
-        XCTAssertEqual(menu.items[5].title, "Color")
-        XCTAssertNotNil(menu.items[5].submenu, "The Color item must carry a submenu")
+        XCTAssertEqual(menu.items[4].title, "New Subgroup")
+        XCTAssertEqual(menu.items[5].title, "Rename Group...")
+        XCTAssertEqual(menu.items[6].title, "Color")
+        XCTAssertNotNil(menu.items[6].submenu, "The Color item must carry a submenu")
     }
 
     /// The Color submenu must hold exactly `TabGroupColor.allCases`, in
@@ -79,7 +79,7 @@ final class GroupContextMenuTests: XCTestCase {
     func test_colorSubmenu_tenItemsInAllCasesOrder_eachWithSwatch_autoenablesOff() throws {
         let (_, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
-        let submenu = try XCTUnwrap(menu.items[5].submenu)
+        let submenu = try XCTUnwrap(menu.items[6].submenu)
 
         XCTAssertFalse(submenu.autoenablesItems, "Color submenu must also disable AppKit's own item auto-enabling")
         XCTAssertEqual(submenu.items.count, TabGroupColor.allCases.count)
@@ -98,7 +98,7 @@ final class GroupContextMenuTests: XCTestCase {
     func test_colorSubmenu_checksOnlyCurrentColor() throws {
         let (_, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .teal, actions: actions)
-        let submenu = try XCTUnwrap(menu.items[5].submenu)
+        let submenu = try XCTUnwrap(menu.items[6].submenu)
 
         let onStates = submenu.items.map { $0.state == .on }
         XCTAssertEqual(onStates.filter { $0 }.count, 1, "Exactly one color item must be checked")
@@ -111,7 +111,7 @@ final class GroupContextMenuTests: XCTestCase {
     /// (groupIndex 0, groupCount 1): the only group. "Close Other
     /// Groups" must be disabled (no other group exists to close) and
     /// "Close Groups Below" must be disabled (0 is not < 1 - 1 == 0).
-    /// "Close Group" and "Rename Group..." are always enabled.
+    /// "Close Group", "New Subgroup" (for top-level), and "Rename Group..." are enabled.
     func test_enabledState_singleGroup_disablesOthersAndBelow() {
         let (_, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 1, currentColor: .blue, actions: actions)
@@ -119,7 +119,15 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertTrue(menu.items[0].isEnabled, "Close Group must always be enabled")
         XCTAssertFalse(menu.items[1].isEnabled, "Close Other Groups must be disabled when groupCount == 1")
         XCTAssertFalse(menu.items[2].isEnabled, "Close Groups Below must be disabled for the last (only) group")
-        XCTAssertTrue(menu.items[4].isEnabled, "Rename Group... must always be enabled")
+        XCTAssertTrue(menu.items[4].isEnabled, "New Subgroup must be enabled for top-level groups")
+        XCTAssertTrue(menu.items[5].isEnabled, "Rename Group... must always be enabled")
+    }
+
+    func test_enabledState_subgroup_disablesNewSubgroup() {
+        let (_, actions) = makeCounters()
+        let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 2, currentColor: .blue, canCreateSubgroup: false, actions: actions)
+
+        XCTAssertFalse(menu.items[4].isEnabled, "New Subgroup must be disabled for nested subgroups")
     }
 
     /// (groupIndex 0, groupCount 3): first of three groups. "Close Other
@@ -133,6 +141,7 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertTrue(menu.items[1].isEnabled, "Close Other Groups must be enabled when groupCount > 1")
         XCTAssertTrue(menu.items[2].isEnabled, "Close Groups Below must be enabled when groupIndex < groupCount - 1")
         XCTAssertTrue(menu.items[4].isEnabled)
+        XCTAssertTrue(menu.items[5].isEnabled)
     }
 
     /// (groupIndex 2, groupCount 3): last of three groups. "Close Other
@@ -146,12 +155,13 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertTrue(menu.items[1].isEnabled, "Close Other Groups must be enabled when groupCount > 1")
         XCTAssertFalse(menu.items[2].isEnabled, "Close Groups Below must be disabled for the last group")
         XCTAssertTrue(menu.items[4].isEnabled)
+        XCTAssertTrue(menu.items[5].isEnabled)
     }
 
     // MARK: - Firing
 
     /// Firing "Close Group" must invoke ONLY the `close` closure, exactly
-    /// once, and none of the other four.
+    /// once, and none of the other closures.
     func test_firingCloseGroup_invokesOnlyClose() {
         let (counters, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
@@ -163,12 +173,13 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(counters.close, 1)
         XCTAssertEqual(counters.closeOthers, 0)
         XCTAssertEqual(counters.closeBelow, 0)
+        XCTAssertEqual(counters.newSubgroup, 0)
         XCTAssertEqual(counters.rename, 0)
         XCTAssertTrue(counters.setColorCalls.isEmpty)
     }
 
     /// Firing "Close Other Groups" must invoke ONLY the `closeOthers`
-    /// closure, exactly once, and none of the other four.
+    /// closure, exactly once, and none of the other closures.
     func test_firingCloseOtherGroups_invokesOnlyCloseOthers() {
         let (counters, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
@@ -180,12 +191,13 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(counters.close, 0)
         XCTAssertEqual(counters.closeOthers, 1)
         XCTAssertEqual(counters.closeBelow, 0)
+        XCTAssertEqual(counters.newSubgroup, 0)
         XCTAssertEqual(counters.rename, 0)
         XCTAssertTrue(counters.setColorCalls.isEmpty)
     }
 
     /// Firing "Close Groups Below" must invoke ONLY the `closeBelow`
-    /// closure, exactly once, and none of the other four.
+    /// closure, exactly once, and none of the other closures.
     func test_firingCloseGroupsBelow_invokesOnlyCloseBelow() {
         let (counters, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
@@ -197,13 +209,13 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(counters.close, 0)
         XCTAssertEqual(counters.closeOthers, 0)
         XCTAssertEqual(counters.closeBelow, 1)
+        XCTAssertEqual(counters.newSubgroup, 0)
         XCTAssertEqual(counters.rename, 0)
         XCTAssertTrue(counters.setColorCalls.isEmpty)
     }
 
-    /// Firing "Rename Group..." must invoke ONLY the `rename` closure,
-    /// exactly once, and none of the other four.
-    func test_firingRenameGroup_invokesOnlyRename() {
+    /// Firing "New Subgroup" must invoke ONLY the `newSubgroup` closure.
+    func test_firingNewSubgroup_invokesOnlyNewSubgroup() {
         let (counters, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
         let item = menu.items[4]
@@ -214,6 +226,25 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(counters.close, 0)
         XCTAssertEqual(counters.closeOthers, 0)
         XCTAssertEqual(counters.closeBelow, 0)
+        XCTAssertEqual(counters.newSubgroup, 1)
+        XCTAssertEqual(counters.rename, 0)
+        XCTAssertTrue(counters.setColorCalls.isEmpty)
+    }
+
+    /// Firing "Rename Group..." must invoke ONLY the `rename` closure,
+    /// exactly once, and none of the other closures.
+    func test_firingRenameGroup_invokesOnlyRename() {
+        let (counters, actions) = makeCounters()
+        let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
+        let item = menu.items[5]
+
+        let fired = NSApp.sendAction(item.action!, to: item.target, from: item)
+
+        XCTAssertTrue(fired)
+        XCTAssertEqual(counters.close, 0)
+        XCTAssertEqual(counters.closeOthers, 0)
+        XCTAssertEqual(counters.closeBelow, 0)
+        XCTAssertEqual(counters.newSubgroup, 0)
         XCTAssertEqual(counters.rename, 1)
         XCTAssertTrue(counters.setColorCalls.isEmpty)
     }
@@ -221,11 +252,11 @@ final class GroupContextMenuTests: XCTestCase {
     /// Firing the indigo color item must invoke ONLY `setColor`, exactly
     /// once, with `.indigo` (by hand: index 8 in `TabGroupColor
     /// .allCases` -- red, orange, yellow, green, mint, teal, cyan, blue,
-    /// indigo, purple), and none of the other four closures.
+    /// indigo, purple), and none of the other closures.
     func test_firingColorItem_invokesSetColorWithThatColor_only() throws {
         let (counters, actions) = makeCounters()
         let menu = GroupContextMenu.make(groupIndex: 0, groupCount: 3, currentColor: .blue, actions: actions)
-        let submenu = try XCTUnwrap(menu.items[5].submenu)
+        let submenu = try XCTUnwrap(menu.items[6].submenu)
         XCTAssertEqual(TabGroupColor.allCases[8], .indigo, "Sanity: indigo really is at index 8 in allCases")
         let item = submenu.items[8]
 
@@ -236,6 +267,7 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(counters.close, 0)
         XCTAssertEqual(counters.closeOthers, 0)
         XCTAssertEqual(counters.closeBelow, 0)
+        XCTAssertEqual(counters.newSubgroup, 0)
         XCTAssertEqual(counters.rename, 0)
     }
 
@@ -253,10 +285,11 @@ final class GroupContextMenuTests: XCTestCase {
         XCTAssertEqual(menu.items[0].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.close)
         XCTAssertEqual(menu.items[1].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.closeOthers)
         XCTAssertEqual(menu.items[2].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.closeBelow)
-        XCTAssertEqual(menu.items[4].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.rename)
-        XCTAssertEqual(menu.items[5].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.color)
+        XCTAssertEqual(menu.items[4].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.newSubgroup)
+        XCTAssertEqual(menu.items[5].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.rename)
+        XCTAssertEqual(menu.items[6].accessibilityIdentifier(), AccessibilityID.GroupContextMenu.color)
 
-        let submenu = try XCTUnwrap(menu.items[5].submenu)
+        let submenu = try XCTUnwrap(menu.items[6].submenu)
         for (index, color) in TabGroupColor.allCases.enumerated() {
             XCTAssertEqual(
                 submenu.items[index].accessibilityIdentifier(),

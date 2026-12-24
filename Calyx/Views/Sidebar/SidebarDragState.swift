@@ -22,15 +22,36 @@ struct SidebarLayoutSnapshot: Equatable {
 
     struct Group: Equatable {
         let id: UUID
+        let parentGroupID: UUID?
         let isCollapsed: Bool
         let headerFrame: CGRect
         /// Every tab of the group in model order, also when collapsed.
         let tabs: [TabRow]
+        /// Section frames of visible child groups (empty for subgroups or
+        /// when this group is collapsed).
+        let childSectionFrames: [CGRect]
 
-        /// The header plus, when expanded, its rows.
+        init(
+            id: UUID,
+            parentGroupID: UUID? = nil,
+            isCollapsed: Bool,
+            headerFrame: CGRect,
+            tabs: [TabRow],
+            childSectionFrames: [CGRect] = []
+        ) {
+            self.id = id
+            self.parentGroupID = parentGroupID
+            self.isCollapsed = isCollapsed
+            self.headerFrame = headerFrame
+            self.tabs = tabs
+            self.childSectionFrames = childSectionFrames
+        }
+
+        /// The header plus, when expanded, its rows and child sections.
         var sectionFrame: CGRect {
             guard !isCollapsed else { return headerFrame }
-            return tabs.reduce(headerFrame) { $0.union($1.frame) }
+            let withTabs = tabs.reduce(headerFrame) { $0.union($1.frame) }
+            return childSectionFrames.reduce(withTabs) { $0.union($1) }
         }
     }
 
@@ -39,13 +60,12 @@ struct SidebarLayoutSnapshot: Equatable {
 
 extension SidebarLayoutSnapshot {
     /// Builds the snapshot of `groups` from measured frames, or `nil` if a
-    /// header frame or an expanded group's row frame has not been measured.
+    /// visible header frame or an expanded group's row frame has not been
+    /// measured. Children of a collapsed parent are omitted because they
+    /// are not rendered on screen.
     @MainActor
     init?(groups: [TabGroup], tabFrames: [UUID: CGRect], headerFrames: [UUID: CGRect]) {
-        var snapshots: [Group] = []
-        snapshots.reserveCapacity(groups.count)
-        for group in groups {
-            guard let headerFrame = headerFrames[group.id] else { return nil }
+        func makeTabRows(for group: TabGroup) -> [TabRow]? {
             var rows: [TabRow] = []
             rows.reserveCapacity(group.tabs.count)
             for tab in group.tabs {
@@ -56,7 +76,44 @@ extension SidebarLayoutSnapshot {
                     rows.append(TabRow(id: tab.id, frame: frame))
                 }
             }
-            snapshots.append(Group(id: group.id, isCollapsed: group.isCollapsed, headerFrame: headerFrame, tabs: rows))
+            return rows
+        }
+
+        let topLevel = groups.filter { $0.parentGroupID == nil }
+        var snapshots: [Group] = []
+        snapshots.reserveCapacity(groups.count)
+        for parent in topLevel {
+            guard let parentHeaderFrame = headerFrames[parent.id],
+                  let parentRows = makeTabRows(for: parent) else { return nil }
+
+            var childSnapshots: [Group] = []
+            var childFrames: [CGRect] = []
+            if !parent.isCollapsed {
+                for child in groups where child.parentGroupID == parent.id {
+                    guard let childHeaderFrame = headerFrames[child.id],
+                          let childRows = makeTabRows(for: child) else { return nil }
+                    let childSnap = Group(
+                        id: child.id,
+                        parentGroupID: parent.id,
+                        isCollapsed: child.isCollapsed,
+                        headerFrame: childHeaderFrame,
+                        tabs: childRows
+                    )
+                    childSnapshots.append(childSnap)
+                    childFrames.append(childSnap.sectionFrame)
+                }
+            }
+
+            let parentSnap = Group(
+                id: parent.id,
+                parentGroupID: nil,
+                isCollapsed: parent.isCollapsed,
+                headerFrame: parentHeaderFrame,
+                tabs: parentRows,
+                childSectionFrames: childFrames
+            )
+            snapshots.append(parentSnap)
+            snapshots.append(contentsOf: childSnapshots)
         }
         self.init(groups: snapshots)
     }
@@ -117,9 +174,11 @@ enum SidebarDropResolver {
         dragMidY: CGFloat,
         layout: SidebarLayoutSnapshot
     ) -> Int? {
-        guard let currentIndex = layout.groups.firstIndex(where: { $0.id == draggedGroupID }) else { return nil }
+        guard let dragged = layout.groups.first(where: { $0.id == draggedGroupID }) else { return nil }
+        let siblings = layout.groups.filter { $0.parentGroupID == dragged.parentGroupID }
+        guard let currentIndex = siblings.firstIndex(where: { $0.id == draggedGroupID }) else { return nil }
 
-        let index = layout.groups
+        let index = siblings
             .filter { $0.id != draggedGroupID && $0.sectionFrame.midY < dragMidY }
             .count
         guard index != currentIndex else { return nil }
@@ -284,7 +343,9 @@ final class SidebarDragState {
             guard let index = groupDropIndex,
                   let dragged = layout.groups.first(where: { $0.id == groupID })
             else { return nil }
-            let sections = layout.groups.filter { $0.id != groupID }.map(\.sectionFrame)
+            let sections = layout.groups
+                .filter { $0.parentGroupID == dragged.parentGroupID && $0.id != groupID }
+                .map(\.sectionFrame)
             let y = Self.slotY(index: index, frames: sections, emptyY: dragged.headerFrame.minY)
             return .line(Self.lineRect(y: y, across: dragged.headerFrame))
         case nil:

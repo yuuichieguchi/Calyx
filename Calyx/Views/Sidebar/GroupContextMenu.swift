@@ -11,12 +11,19 @@ enum GroupContextMenu {
         var close: () -> Void
         var closeOthers: () -> Void
         var closeBelow: () -> Void
+        var newSubgroup: () -> Void = {}
         var rename: () -> Void
         var setColor: (TabGroupColor) -> Void
     }
 
     @MainActor
-    static func make(groupIndex: Int, groupCount: Int, currentColor: TabGroupColor, actions: Actions) -> NSMenu {
+    static func make(
+        groupIndex: Int,
+        groupCount: Int,
+        currentColor: TabGroupColor,
+        canCreateSubgroup: Bool = true,
+        actions: Actions
+    ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -36,6 +43,11 @@ enum GroupContextMenu {
         ))
 
         menu.addItem(.separator())
+
+        menu.addItem(ClosureMenuItem(
+            title: "New Subgroup", symbolName: "folder.badge.plus", identifier: AccessibilityID.GroupContextMenu.newSubgroup,
+            isEnabled: canCreateSubgroup, handler: actions.newSubgroup
+        ))
 
         menu.addItem(ClosureMenuItem(
             title: "Rename Group...", symbolName: "pencil.line", identifier: AccessibilityID.GroupContextMenu.rename,

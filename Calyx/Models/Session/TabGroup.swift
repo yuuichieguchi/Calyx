@@ -11,6 +11,7 @@ class TabGroup: Identifiable {
     var name: String
     var color: TabGroupColor
     var isCollapsed: Bool
+    var parentGroupID: UUID?
     var tabs: [Tab]
     var activeTabID: UUID?
 
@@ -24,7 +25,8 @@ class TabGroup: Identifiable {
         color: TabGroupColor = .blue,
         isCollapsed: Bool = false,
         tabs: [Tab] = [],
-        activeTabID: UUID? = nil
+        activeTabID: UUID? = nil,
+        parentGroupID: UUID? = nil
     ) {
         self.id = id
         self.name = name
@@ -32,6 +34,7 @@ class TabGroup: Identifiable {
         self.isCollapsed = isCollapsed
         self.tabs = tabs
         self.activeTabID = activeTabID
+        self.parentGroupID = parentGroupID
     }
 
     func addTab(_ tab: Tab) {

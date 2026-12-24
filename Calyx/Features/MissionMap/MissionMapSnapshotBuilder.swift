@@ -23,15 +23,22 @@ enum MissionMapSnapshotBuilder {
 
     // MARK: - Groups
 
-    /// One group per distinct `groupName`, in first-appearance order.
-    /// `CockpitPaneInfo` carries a group's name but not its ID, so the
-    /// ID is derived from the name (`MissionMapStableID`): stable across
-    /// rebuilds, which is all the layout and the views key on.
+    /// One group per distinct effective group name (`"Parent / Child"` for
+    /// nested groups, plain `groupName` for top-level), in first-appearance
+    /// order. `CockpitPaneInfo` carries names but not group IDs, so the ID
+    /// is derived from the effective name (`MissionMapStableID`).
+    private static func effectiveGroupName(for pane: CockpitPaneInfo) -> String {
+        pane.parentGroupName.map { "\($0) / \(pane.groupName)" } ?? pane.groupName
+    }
+
     private static func makeGroups(from panes: [CockpitPaneInfo]) -> [MissionMapGroup] {
         var seen: Set<String> = []
         var groups: [MissionMapGroup] = []
-        for pane in panes where seen.insert(pane.groupName).inserted {
-            groups.append(MissionMapGroup(id: groupID(forName: pane.groupName), name: pane.groupName))
+        for pane in panes {
+            let name = effectiveGroupName(for: pane)
+            if seen.insert(name).inserted {
+                groups.append(MissionMapGroup(id: groupID(forName: name), name: name))
+            }
         }
         return groups
     }
@@ -57,10 +64,11 @@ enum MissionMapSnapshotBuilder {
         let entry = input.entries[pane.surfaceID]
         let kind = entry?.kind ?? pane.agentKind
         let cwd = resolvedCwd(entryCwd: entry?.cwd, paneCwd: pane.cwd)
+        let effectiveName = effectiveGroupName(for: pane)
         return MissionMapCard(
             id: pane.surfaceID,
-            groupID: groupID(forName: pane.groupName),
-            groupName: pane.groupName,
+            groupID: groupID(forName: effectiveName),
+            groupName: effectiveName,
             tabID: pane.tabID,
             kindLabel: kind.map(AgentEntry.displayName(forKind:)),
             paneTitle: AgentRowDisplay.primaryLabel(title: pane.title),

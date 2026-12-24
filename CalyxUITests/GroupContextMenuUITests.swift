@@ -206,4 +206,37 @@ final class GroupContextMenuUITests: CalyxUITestCase {
             "Ctrl+click on the chevron must not collapse the group -- its tabs must still be visible"
         )
     }
+
+    func test_newSubgroup_disablesFurtherNesting_andCollapsesIndependentlyOfParent() {
+        XCTAssertEqual(groupHeaderCount(), 1)
+        let parentHeader = groupHeader(at: 0)
+        let parentID = parentHeader.identifier.replacingOccurrences(of: "calyx.sidebar.group.", with: "")
+
+        parentHeader.rightClick()
+        let newSubgroupItem = app.menuItems["calyx.groupMenu.newSubgroup"]
+        XCTAssertTrue(waitFor(newSubgroupItem, timeout: 3), "New Subgroup menu item should appear")
+        XCTAssertTrue(newSubgroupItem.isEnabled, "New Subgroup should be enabled for top-level groups")
+        newSubgroupItem.click()
+
+        XCTAssertEqual(waitForCount(groupHeaderCount, toEqual: 2), 2, "Creating a subgroup should add a second header")
+        Thread.sleep(forTimeInterval: 0.5)
+
+        let childHeader = groupHeader(at: 1)
+        let childID = childHeader.identifier.replacingOccurrences(of: "calyx.sidebar.group.", with: "")
+        childHeader.rightClick()
+        let nestedNewSubgroupItem = app.menuItems["calyx.groupMenu.newSubgroup"]
+        XCTAssertTrue(waitFor(nestedNewSubgroupItem, timeout: 3))
+        XCTAssertFalse(nestedNewSubgroupItem.isEnabled, "New Subgroup must be disabled on nested subgroups")
+        app.typeKey(.escape, modifierFlags: [])
+
+        let childCollapse = app.descendants(matching: .any)
+            .matching(identifier: "calyx.sidebar.groupCollapseButton.\(childID)")
+            .firstMatch
+        XCTAssertTrue(waitFor(childCollapse, timeout: 3))
+        childCollapse.click()
+        Thread.sleep(forTimeInterval: 0.5)
+
+        XCTAssertEqual(countElements(matching: "calyx.sidebar.tab."), 1, "Collapsing the subgroup should hide only its tab while keeping the parent's tab visible")
+        XCTAssertNotEqual(parentID, childID)
+    }
 }

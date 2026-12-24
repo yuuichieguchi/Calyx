@@ -15,6 +15,7 @@ struct SidebarContentView: View {
     var onGroupSelected: ((UUID) -> Void)?
     var onTabSelected: ((UUID) -> Void)?
     var onNewGroup: (() -> Void)?
+    var onNewSubgroup: ((UUID) -> Void)?
     var onCloseTab: ((UUID) -> Void)?
     /// Promotes a preview diff tab to permanent (issue #51).
     var onKeepTabOpen: ((UUID) -> Void)?
@@ -57,12 +58,32 @@ struct SidebarContentView: View {
 
     private struct GroupStructure: Equatable {
         let id: UUID
+        let parentGroupID: UUID?
         let tabIDs: [UUID]
         let isCollapsed: Bool
     }
 
     private var groupStructure: [GroupStructure] {
-        groups.map { GroupStructure(id: $0.id, tabIDs: $0.tabs.map(\.id), isCollapsed: $0.isCollapsed) }
+        groups.map {
+            GroupStructure(
+                id: $0.id,
+                parentGroupID: $0.parentGroupID,
+                tabIDs: $0.tabs.map(\.id),
+                isCollapsed: $0.isCollapsed
+            )
+        }
+    }
+
+    private var topLevelGroups: [TabGroup] {
+        groups.filter { $0.parentGroupID == nil }
+    }
+
+    private var visibleGroupCount: Int {
+        let collapsedTopIDs = Set(groups.filter { $0.parentGroupID == nil && $0.isCollapsed }.map(\.id))
+        return groups.filter { group in
+            guard let pid = group.parentGroupID else { return true }
+            return !collapsedTopIDs.contains(pid)
+        }.count
     }
 
     private func currentLayout() -> SidebarLayoutSnapshot? {
@@ -92,16 +113,25 @@ struct SidebarContentView: View {
             case .tabs:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                        let tops = topLevelGroups
+                        let visibleCount = visibleGroupCount
+                        ForEach(Array(tops.enumerated()), id: \.element.id) { groupIndex, group in
+                            let children = groups.filter { $0.parentGroupID == group.id }
+                            let descendantTabIDs = group.tabs.map(\.id) + children.flatMap { $0.tabs.map(\.id) }
                             GroupSectionView(
                                 group: group,
+                                childGroups: children,
+                                isSubgroup: false,
+                                activeGroupID: activeGroupID,
                                 isActiveGroup: group.id == activeGroupID,
                                 activeTabID: activeTabID,
                                 reduceTransparency: reduceTransparency,
                                 groupIndex: groupIndex,
-                                groupCount: groups.count,
+                                groupCount: tops.count,
+                                visibleGroupCount: visibleCount,
                                 onGroupSelected: onGroupSelected,
                                 onTabSelected: onTabSelected,
+                                onNewSubgroup: onNewSubgroup,
                                 onCloseTab: onCloseTab,
                                 onKeepTabOpen: onKeepTabOpen,
                                 onCloseOtherTabs: onCloseOtherTabs,
@@ -123,7 +153,8 @@ struct SidebarContentView: View {
                             .modifier(SidebarGroupDragLiftModifier(
                                 dragState: dragState,
                                 groupID: group.id,
-                                tabIDs: group.tabs.map(\.id)
+                                childGroupIDs: children.map(\.id),
+                                tabIDs: descendantTabIDs
                             ))
                         }
                     }
@@ -275,13 +306,18 @@ private struct SidebarBackgroundModifier: ViewModifier {
 
 private struct GroupSectionView: View {
     let group: TabGroup
+    let childGroups: [TabGroup]
+    let isSubgroup: Bool
+    let activeGroupID: UUID?
     let isActiveGroup: Bool
     let activeTabID: UUID?
     let reduceTransparency: Bool
     let groupIndex: Int
     let groupCount: Int
+    let visibleGroupCount: Int
     var onGroupSelected: ((UUID) -> Void)?
     var onTabSelected: ((UUID) -> Void)?
+    var onNewSubgroup: ((UUID) -> Void)?
     var onCloseTab: ((UUID) -> Void)?
     /// Promotes a preview diff tab to permanent (issue #51).
     var onKeepTabOpen: ((UUID) -> Void)?
@@ -304,6 +340,17 @@ private struct GroupSectionView: View {
     @State private var isEditing = false
     @State private var isHoveringHeader = false
 
+    private var displayedTabCount: Int {
+        group.tabs.count + childGroups.reduce(0) { $0 + $1.tabs.count }
+    }
+
+    private var collapsedUnreadCount: Int {
+        group.tabs.reduce(0) { $0 + $1.unreadNotifications }
+            + childGroups.reduce(0) { total, child in
+                total + child.tabs.reduce(0) { $0 + $1.unreadNotifications }
+            }
+    }
+
     /// Whether a row can be dropped elsewhere in this group: there is
     /// another slot and the move is wired.
     private var canDropTabWithinGroup: Bool {
@@ -313,7 +360,7 @@ private struct GroupSectionView: View {
     /// Whether a row can be dropped into another group: one exists and the
     /// move is wired.
     private var canDropTabAcrossGroups: Bool {
-        groupCount > 1 && onMoveTabToGroup != nil
+        visibleGroupCount > 1 && onMoveTabToGroup != nil
     }
 
     /// A row can be dragged when either route is open. The drag state is
@@ -414,10 +461,12 @@ private struct GroupSectionView: View {
                         groupIndex: groupIndex,
                         groupCount: groupCount,
                         currentColor: group.color,
+                        canCreateSubgroup: !isSubgroup,
                         actions: .init(
                             close: { onCloseAllTabsInGroup?(group.id) },
                             closeOthers: { onCloseOtherGroups?(group.id) },
                             closeBelow: { onCloseGroupsBelow?(group.id) },
+                            newSubgroup: { onNewSubgroup?(group.id) },
                             rename: { isEditing = true },
                             setColor: { color in
                                 guard group.color != color else { return }
@@ -461,7 +510,13 @@ private struct GroupSectionView: View {
                                 .tracking(0.4)
                                 .lineLimit(1)
                             Spacer()
-                            Text("\(group.tabs.count)")
+                            if group.isCollapsed && collapsedUnreadCount > 0 {
+                                UnreadCountBadge(count: collapsedUnreadCount)
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("\(collapsedUnreadCount > 99 ? "99+" : "\(collapsedUnreadCount)") unread")
+                                    .accessibilityIdentifier(AccessibilityID.Sidebar.groupUnreadBadge(group.id))
+                            }
+                            Text("\(displayedTabCount)")
                                 .font(.system(size: 10, weight: .bold, design: .rounded))
                                 .foregroundStyle(.secondary)
                         }
@@ -529,59 +584,107 @@ private struct GroupSectionView: View {
             .accessibilityLabel(group.name)
             .onAssumeInsideHover($isHoveringHeader)
 
-            // Tabs in this group (only show if not collapsed)
+            // Tabs and nested subgroups in this group (only show if not collapsed)
             if !group.isCollapsed {
-                VStack(spacing: 0) {
-                    ForEach(Array(group.tabs.enumerated()), id: \.element.id) { index, tab in
-                        TabRowItemView(
-                            tab: tab,
-                            isActive: tab.id == activeTabID && isActiveGroup,
-                            tabIndex: index,
-                            tabCount: group.tabs.count,
-                            onSelected: { onTabSelected?(tab.id) },
-                            onClose: { onCloseTab?(tab.id) },
-                            onKeepOpen: { onKeepTabOpen?(tab.id) },
-                            onCloseOtherTabs: { onCloseOtherTabs?(tab.id) },
-                            onCloseTabsToTheRight: { onCloseTabsToTheRight?(tab.id) },
-                            onShowAllTabs: onShowAllTabs,
-                            onTabRenamed: onTabRenamed,
-                            onDragChanged: { translation in
-                                // Tab drag: equivalent to the former
-                                // SwiftUI `DragGesture.onChanged`, but
-                                // driven by `ClickContainerNSView` so no
-                                // `PlatformGroupContainer` compositing
-                                // layer is created on top of the row.
-                                guard canDragTab else { return }
-                                dragState.updateTabDrag(
-                                    tabID: tab.id,
-                                    translation: translation.height,
-                                    allowsWithinGroup: canDropTabWithinGroup,
-                                    allowsCrossGroup: canDropTabAcrossGroups,
-                                    currentLayout: currentLayout
-                                )
-                            },
-                            onDragEnded: { endDrag() },
-                            onDragCancelled: { cancelDrag() }
-                        )
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear.preference(
-                                    key: SidebarTabFramePreferenceKey.self,
-                                    value: [tab.id: geo.frame(in: .named(SidebarDragState.coordinateSpaceName))]
-                                )
-                            }
-                        )
-                        .offset(y: dragState.item == .tab(tab.id) ? dragState.dragOffset : 0)
-                        .zIndex(dragState.item == .tab(tab.id) ? 1 : 0)
-                        .scaleEffect(dragState.item == .tab(tab.id) ? 1.03 : 1.0)
-                        .shadow(color: .black.opacity(dragState.item == .tab(tab.id) ? 0.15 : 0), radius: 8)
-                        // NOTE: `.gesture(tabDragGesture(...))` was removed
-                        // here. Drag tracking now happens inside
-                        // `ClickContainerNSView` via `mouseDragged` /
-                        // `mouseUp` to avoid a `PlatformGroupContainer`
-                        // compositing layer that would intercept clicks.
-                        .accessibilityValue(AccessibilityID.Sidebar.tabAtIndex(group.id, index))
+                if !group.tabs.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(group.tabs.enumerated()), id: \.element.id) { index, tab in
+                            TabRowItemView(
+                                tab: tab,
+                                isActive: tab.id == activeTabID && isActiveGroup,
+                                tabIndex: index,
+                                tabCount: group.tabs.count,
+                                onSelected: { onTabSelected?(tab.id) },
+                                onClose: { onCloseTab?(tab.id) },
+                                onKeepOpen: { onKeepTabOpen?(tab.id) },
+                                onCloseOtherTabs: { onCloseOtherTabs?(tab.id) },
+                                onCloseTabsToTheRight: { onCloseTabsToTheRight?(tab.id) },
+                                onShowAllTabs: onShowAllTabs,
+                                onTabRenamed: onTabRenamed,
+                                onDragChanged: { translation in
+                                    // Tab drag: equivalent to the former
+                                    // SwiftUI `DragGesture.onChanged`, but
+                                    // driven by `ClickContainerNSView` so no
+                                    // `PlatformGroupContainer` compositing
+                                    // layer is created on top of the row.
+                                    guard canDragTab else { return }
+                                    dragState.updateTabDrag(
+                                        tabID: tab.id,
+                                        translation: translation.height,
+                                        allowsWithinGroup: canDropTabWithinGroup,
+                                        allowsCrossGroup: canDropTabAcrossGroups,
+                                        currentLayout: currentLayout
+                                    )
+                                },
+                                onDragEnded: { endDrag() },
+                                onDragCancelled: { cancelDrag() }
+                            )
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(
+                                        key: SidebarTabFramePreferenceKey.self,
+                                        value: [tab.id: geo.frame(in: .named(SidebarDragState.coordinateSpaceName))]
+                                    )
+                                }
+                            )
+                            .offset(y: dragState.item == .tab(tab.id) ? dragState.dragOffset : 0)
+                            .zIndex(dragState.item == .tab(tab.id) ? 1 : 0)
+                            .scaleEffect(dragState.item == .tab(tab.id) ? 1.03 : 1.0)
+                            .shadow(color: .black.opacity(dragState.item == .tab(tab.id) ? 0.15 : 0), radius: 8)
+                            // NOTE: `.gesture(tabDragGesture(...))` was removed
+                            // here. Drag tracking now happens inside
+                            // `ClickContainerNSView` via `mouseDragged` /
+                            // `mouseUp` to avoid a `PlatformGroupContainer`
+                            // compositing layer that would intercept clicks.
+                            .accessibilityValue(AccessibilityID.Sidebar.tabAtIndex(group.id, index))
+                        }
                     }
+                }
+
+                if !childGroups.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(childGroups.enumerated()), id: \.element.id) { childIndex, child in
+                            GroupSectionView(
+                                group: child,
+                                childGroups: [],
+                                isSubgroup: true,
+                                activeGroupID: activeGroupID,
+                                isActiveGroup: child.id == activeGroupID,
+                                activeTabID: activeTabID,
+                                reduceTransparency: reduceTransparency,
+                                groupIndex: childIndex,
+                                groupCount: childGroups.count,
+                                visibleGroupCount: visibleGroupCount,
+                                onGroupSelected: onGroupSelected,
+                                onTabSelected: onTabSelected,
+                                onNewSubgroup: onNewSubgroup,
+                                onCloseTab: onCloseTab,
+                                onKeepTabOpen: onKeepTabOpen,
+                                onCloseOtherTabs: onCloseOtherTabs,
+                                onCloseTabsToTheRight: onCloseTabsToTheRight,
+                                onShowAllTabs: onShowAllTabs,
+                                onGroupRenamed: onGroupRenamed,
+                                onTabRenamed: onTabRenamed,
+                                onCollapseToggled: onCollapseToggled,
+                                onCloseAllTabsInGroup: onCloseAllTabsInGroup,
+                                onCloseOtherGroups: onCloseOtherGroups,
+                                onCloseGroupsBelow: onCloseGroupsBelow,
+                                onGroupColorChanged: onGroupColorChanged,
+                                onMoveTab: onMoveTab,
+                                onMoveTabToGroup: onMoveTabToGroup,
+                                onMoveGroup: onMoveGroup,
+                                dragState: dragState,
+                                currentLayout: currentLayout
+                            )
+                            .modifier(SidebarGroupDragLiftModifier(
+                                dragState: dragState,
+                                groupID: child.id,
+                                childGroupIDs: [],
+                                tabIDs: child.tabs.map(\.id)
+                            ))
+                        }
+                    }
+                    .padding(.leading, 14)
                 }
             }
         }
@@ -604,12 +707,14 @@ private struct GroupSectionView: View {
 private struct SidebarGroupDragLiftModifier: ViewModifier {
     let dragState: SidebarDragState
     let groupID: UUID
+    let childGroupIDs: [UUID]
     let tabIDs: [UUID]
 
-    /// Whether this group is, or contains, the item being dragged.
+    /// Whether this group (or any child group inside it) is, or contains,
+    /// the item being dragged.
     private var isDraggingInGroup: Bool {
         switch dragState.item {
-        case .group(let id): id == groupID
+        case .group(let id): id == groupID || childGroupIDs.contains(id)
         case .tab(let id): tabIDs.contains(id)
         case nil: false
         }

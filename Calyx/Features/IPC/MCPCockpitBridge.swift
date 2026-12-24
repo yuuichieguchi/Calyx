@@ -57,6 +57,9 @@ enum MCPCockpitBridgeError: Error, LocalizedError, Equatable {
     /// `group_name` did not match any group in the tab's window and
     /// `create_if_missing` was false (mirrors `CockpitAccessError.groupNotFound`).
     case groupNotFound(name: String, available: [String])
+    /// `parent_group` named a nested subgroup, which cannot itself hold
+    /// another level of subgroups (mirrors `CockpitAccessError.nestingDepthExceeded`).
+    case nestingDepthExceeded(String)
     /// Mirrors `CockpitAccessError.appUnavailable` -- no live app/window
     /// to operate against.
     case appUnavailable
@@ -95,6 +98,8 @@ enum MCPCockpitBridgeError: Error, LocalizedError, Equatable {
                 return "Tab group not found: \(name). Pass create_if_missing: true to create it."
             }
             return "Tab group not found: \(name). Available groups: \(available.joined(separator: ", ")) (or pass create_if_missing: true)."
+        case .nestingDepthExceeded(let name):
+            return "Cannot nest under tab group \"\(name)\": tab groups support only one level of nesting."
         case .appUnavailable:
             return "The Calyx app is not currently available"
         case .tabCreationFailed:
@@ -196,27 +201,31 @@ final class MCPCockpitBridge {
         ),
         MCPTool(
             name: "tab_create",
-            description: "Create a new tab, optionally in a named group and/or at a specific working "
-                + "directory. This visibly changes focus in the live app window -- the new tab "
-                + "becomes active immediately, an effect an MCP caller should know it's triggering.",
+            description: "Create a new tab, optionally in a named group (or nested group under parent_group) "
+                + "and/or at a specific working directory. Opening a tab in a collapsed group or nested "
+                + "group preserves its collapsed state. This visibly changes focus in the live app window "
+                + "-- the new tab becomes active immediately, an effect an MCP caller should know it's triggering.",
             inputSchema: MCPRouter.schema(
                 properties: [
                     "group_name": MCPRouter.prop("string", "Existing or new tab group name; defaults to the current window's active group"),
+                    "parent_group": MCPRouter.prop("string", "Optional top-level parent tab group name for opening the tab in a nested group (requires group_name; created if missing)"),
                     "cwd": MCPRouter.prop("string", "Working directory for the new tab's shell; must be an existing directory"),
                 ]
             )
         ),
         MCPTool(
             name: "tab_move",
-            description: "Move an existing tab to another tab group in the same window without changing focus "
-                + "or interrupting its running session. Target the tab by tab_id or surface_id (which also "
-                + "accepts a calyx-session ID), or omit both to move the calling pane's own tab. No-op if "
-                + "the tab is already in that group; removes the source group if it becomes empty.",
+            description: "Move an existing tab to another tab group (or nested group under parent_group) in "
+                + "the same window without changing focus, expanding collapsed groups, or interrupting its "
+                + "running session. Target the tab by tab_id or surface_id (which also accepts a "
+                + "calyx-session ID), or omit both to move the calling pane's own tab. No-op if the tab is "
+                + "already in that group; removes the source group if it becomes empty.",
             inputSchema: MCPRouter.schema(
                 properties: [
                     "tab_id": MCPRouter.prop("string", "UUID of the tab to move (mutually exclusive with surface_id; omit both to move the calling pane's own tab)"),
                     "surface_id": MCPRouter.prop("string", "Surface UUID or calyx-session ID of a pane in the tab to move (mutually exclusive with tab_id; omit both to move the calling pane's own tab)"),
                     "group_name": MCPRouter.prop("string", "Destination tab group name in the tab's window"),
+                    "parent_group": MCPRouter.prop("string", "Optional top-level parent tab group name when the destination is a nested group"),
                     "create_if_missing": MCPRouter.prop("boolean", "Create the destination tab group if it does not exist (default false)"),
                 ],
                 required: ["group_name"]
@@ -337,6 +346,7 @@ final class MCPCockpitBridge {
             "tab_title": pane.tabTitle,
             "is_focused": pane.isFocused,
         ]
+        if let parentGroupName = pane.parentGroupName { dict["parent_group"] = parentGroupName }
         if let title = pane.title { dict["title"] = title }
         if let cwd = pane.cwd { dict["cwd"] = cwd }
         if let agentKind = pane.agentKind { dict["agent_kind"] = agentKind }
@@ -571,6 +581,22 @@ final class MCPCockpitBridge {
             groupName = trimmed
         }
 
+        var parentGroupName = try optionalString(arguments, "parent_group")
+        if let rawParentGroup = parentGroupName {
+            let trimmed = rawParentGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw MCPCockpitBridgeError.invalidArgument(
+                    name: "parent_group", reason: "must not be blank"
+                )
+            }
+            guard groupName != nil else {
+                throw MCPCockpitBridgeError.invalidArgument(
+                    name: "parent_group", reason: "requires group_name"
+                )
+            }
+            parentGroupName = trimmed
+        }
+
         var cwd = try optionalString(arguments, "cwd")
         if let rawCwd = cwd {
             // Trim BEFORE the blank check and tilde expansion, so a
@@ -597,16 +623,20 @@ final class MCPCockpitBridge {
 
         let newTab: CockpitNewTab
         do {
-            newTab = try access.createTab(groupName: groupName, cwd: cwd)
+            newTab = try access.createTab(groupName: groupName, parentGroupName: parentGroupName, cwd: cwd)
         } catch {
             throw mapAccessError(error)
         }
 
-        return jsonString([
+        var response: [String: Any] = [
             "tab_id": newTab.tabID.uuidString,
             "surface_id": newTab.surfaceID.uuidString,
             "group_name": newTab.groupName,
-        ])
+        ]
+        if let parent = newTab.parentGroupName {
+            response["parent_group"] = parent
+        }
+        return jsonString(response)
     }
 
     // MARK: - tab_move
@@ -622,6 +652,17 @@ final class MCPCockpitBridge {
             throw MCPCockpitBridgeError.invalidArgument(
                 name: "group_name", reason: "must not be blank"
             )
+        }
+
+        var parentGroupName = try optionalString(arguments, "parent_group")
+        if let rawParentGroup = parentGroupName {
+            let trimmed = rawParentGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw MCPCockpitBridgeError.invalidArgument(
+                    name: "parent_group", reason: "must not be blank"
+                )
+            }
+            parentGroupName = trimmed
         }
 
         let target: CockpitTabTarget
@@ -650,19 +691,27 @@ final class MCPCockpitBridge {
             moved = try access.moveTab(
                 target: target,
                 groupName: groupName,
+                parentGroupName: parentGroupName,
                 createIfMissing: createIfMissing
             )
         } catch {
             throw mapAccessError(error)
         }
 
-        return jsonString([
+        var response: [String: Any] = [
             "tab_id": moved.tabID.uuidString,
             "from_group_name": moved.fromGroupName,
             "group_name": moved.groupName,
             "moved": moved.moved,
             "created_group": moved.createdGroup,
-        ])
+        ]
+        if let fromParent = moved.fromParentGroupName {
+            response["from_parent_group"] = fromParent
+        }
+        if let parent = moved.parentGroupName {
+            response["parent_group"] = parent
+        }
+        return jsonString(response)
     }
 
     // MARK: - pane_run
@@ -908,6 +957,8 @@ final class MCPCockpitBridge {
             return MCPCockpitBridgeError.tabNotFound(id)
         case .groupNotFound(let name, let available):
             return MCPCockpitBridgeError.groupNotFound(name: name, available: available)
+        case .nestingDepthExceeded(let name):
+            return MCPCockpitBridgeError.nestingDepthExceeded(name)
         case .tabCreationFailed:
             return MCPCockpitBridgeError.tabCreationFailed
         case .paletteCommandNotFound(let id):

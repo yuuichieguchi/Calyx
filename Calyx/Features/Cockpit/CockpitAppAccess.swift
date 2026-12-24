@@ -28,6 +28,7 @@ struct CockpitPaneInfo: Sendable {
     let surfaceID: UUID
     let windowID: UUID
     let groupName: String
+    let parentGroupName: String?
     let tabID: UUID
     let tabTitle: String
     let title: String?
@@ -42,12 +43,46 @@ struct CockpitPaneInfo: Sendable {
     let isFocused: Bool
     let agentKind: String?
     let calyxSessionID: String?
+
+    init(
+        surfaceID: UUID,
+        windowID: UUID,
+        groupName: String,
+        parentGroupName: String? = nil,
+        tabID: UUID,
+        tabTitle: String,
+        title: String?,
+        cwd: String?,
+        isFocused: Bool,
+        agentKind: String?,
+        calyxSessionID: String?
+    ) {
+        self.surfaceID = surfaceID
+        self.windowID = windowID
+        self.groupName = groupName
+        self.parentGroupName = parentGroupName
+        self.tabID = tabID
+        self.tabTitle = tabTitle
+        self.title = title
+        self.cwd = cwd
+        self.isFocused = isFocused
+        self.agentKind = agentKind
+        self.calyxSessionID = calyxSessionID
+    }
 }
 
-struct CockpitNewTab: Sendable {
+struct CockpitNewTab: Sendable, Equatable {
     let tabID: UUID
     let surfaceID: UUID
     let groupName: String
+    let parentGroupName: String?
+
+    init(tabID: UUID, surfaceID: UUID, groupName: String, parentGroupName: String? = nil) {
+        self.tabID = tabID
+        self.surfaceID = surfaceID
+        self.groupName = groupName
+        self.parentGroupName = parentGroupName
+    }
 }
 
 enum CockpitTabTarget: Sendable, Equatable {
@@ -58,9 +93,29 @@ enum CockpitTabTarget: Sendable, Equatable {
 struct CockpitMovedTab: Sendable, Equatable {
     let tabID: UUID
     let fromGroupName: String
+    let fromParentGroupName: String?
     let groupName: String
+    let parentGroupName: String?
     let moved: Bool
     let createdGroup: Bool
+
+    init(
+        tabID: UUID,
+        fromGroupName: String,
+        fromParentGroupName: String? = nil,
+        groupName: String,
+        parentGroupName: String? = nil,
+        moved: Bool,
+        createdGroup: Bool
+    ) {
+        self.tabID = tabID
+        self.fromGroupName = fromGroupName
+        self.fromParentGroupName = fromParentGroupName
+        self.groupName = groupName
+        self.parentGroupName = parentGroupName
+        self.moved = moved
+        self.createdGroup = createdGroup
+    }
 }
 
 struct CockpitPaletteCommand: Sendable {
@@ -75,6 +130,7 @@ enum CockpitAccessError: Error, Equatable {
     case paneNotFound(UUID)
     case tabNotFound(UUID)
     case groupNotFound(name: String, available: [String])
+    case nestingDepthExceeded(String)
     case commandFailed
     case tabCreationFailed
     case paletteCommandNotFound(String)
@@ -94,8 +150,8 @@ protocol CockpitAppAccessing: AnyObject {
     func sendCommand(surfaceID: UUID, command: String, doubleReturn: Bool) throws
     func sendKeys(surfaceID: UUID, text: String) throws
     func splitPane(surfaceID: UUID, direction: SplitDirection) throws -> UUID
-    func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab
-    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab
+    func createTab(groupName: String?, parentGroupName: String?, cwd: String?) throws -> CockpitNewTab
+    func moveTab(target: CockpitTabTarget, groupName: String, parentGroupName: String?, createIfMissing: Bool) throws -> CockpitMovedTab
     func availablePaletteCommands() -> [CockpitPaletteCommand]
     func executePaletteCommand(id: String) throws -> CockpitPaletteCommand
 }
@@ -172,6 +228,7 @@ final class LiveCockpitAppAccess: CockpitAppAccessing {
                             surfaceID: leafID,
                             windowID: windowSession.id,
                             groupName: group.name,
+                            parentGroupName: windowSession.parentGroup(of: group)?.name,
                             tabID: tab.id,
                             tabTitle: tab.title,
                             title: SurfacePropertyStore.shared.title(for: leafID),
@@ -224,35 +281,20 @@ final class LiveCockpitAppAccess: CockpitAppAccessing {
         return newSurfaceID
     }
 
-    func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab {
+    func createTab(groupName: String?, parentGroupName: String?, cwd: String?) throws -> CockpitNewTab {
         guard let appDelegate else { throw CockpitAccessError.appUnavailable }
+        guard let app = GhosttyAppController.shared.app else { throw CockpitAccessError.appUnavailable }
         guard let controller = designatedWindowController(appDelegate) else { throw CockpitAccessError.appUnavailable }
 
-        let windowSession = controller.windowSession
-        let group: TabGroup
-        if let groupName {
-            if let existing = windowSession.groups.first(where: { $0.name == groupName }) {
-                group = existing
-            } else {
-                let newGroup = TabGroup(name: groupName)
-                windowSession.addGroup(newGroup)
-                group = newGroup
-            }
-        } else {
-            guard let activeGroup = windowSession.activeGroup else { throw CockpitAccessError.tabCreationFailed }
-            group = activeGroup
-        }
-        windowSession.activeGroupID = group.id
-
-        guard let newSurfaceID = controller.createNewTab(spawnCwd: cwd),
-              let newTab = group.tabs.first(where: { $0.splitTree.allLeafIDs().contains(newSurfaceID) }) else {
-            throw CockpitAccessError.tabCreationFailed
-        }
-
-        return CockpitNewTab(tabID: newTab.id, surfaceID: newSurfaceID, groupName: group.name)
+        return try controller.cockpitCreateTab(
+            groupName: groupName,
+            parentGroupName: parentGroupName,
+            cwd: cwd,
+            app: app
+        )
     }
 
-    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+    func moveTab(target: CockpitTabTarget, groupName: String, parentGroupName: String?, createIfMissing: Bool) throws -> CockpitMovedTab {
         guard let appDelegate else { throw CockpitAccessError.appUnavailable }
         guard let controller = owningController(for: target, in: appDelegate) else {
             switch target {
@@ -263,6 +305,7 @@ final class LiveCockpitAppAccess: CockpitAppAccessing {
         return try controller.cockpitMoveTab(
             target: target,
             toGroupNamed: groupName,
+            parentGroupNamed: parentGroupName,
             createIfMissing: createIfMissing
         )
     }
