@@ -52,6 +52,9 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     static var surfaceSetSizeFunction: (ghostty_surface_t, UInt32, UInt32) -> Void = { GhosttyFFI.surfaceSetSize($0, width: $1, height: $2) }
     static var surfaceSizeFunction: (ghostty_surface_t) -> ghostty_surface_size_s = GhosttyFFI.surfaceSize
     static var surfaceSetDisplayIDFunction: (ghostty_surface_t, UInt32) -> Void = { GhosttyFFI.surfaceSetDisplayID($0, displayID: $1) }
+    static var surfaceKeyFunction: (ghostty_surface_t, ghostty_input_key_s) -> Bool = { GhosttyFFI.surfaceKey($0, event: $1) }
+    static var surfaceKeyTranslationModsFunction: (ghostty_surface_t, ghostty_input_mods_e) -> ghostty_input_mods_e = { GhosttyFFI.surfaceKeyTranslationMods($0, mods: $1) }
+    static var surfacePreeditFunction: (ghostty_surface_t, UnsafePointer<CChar>?, UInt) -> Void = { GhosttyFFI.surfacePreedit($0, text: $1, len: $2) }
     #else
     static let surfaceSetFocusFunction: (ghostty_surface_t, Bool) -> Void = { GhosttyFFI.surfaceSetFocus($0, focused: $1) }
     static let surfaceRefreshFunction: (ghostty_surface_t) -> Void = GhosttyFFI.surfaceRefresh
@@ -59,6 +62,9 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     static let surfaceSetSizeFunction: (ghostty_surface_t, UInt32, UInt32) -> Void = { GhosttyFFI.surfaceSetSize($0, width: $1, height: $2) }
     static let surfaceSizeFunction: (ghostty_surface_t) -> ghostty_surface_size_s = GhosttyFFI.surfaceSize
     static let surfaceSetDisplayIDFunction: (ghostty_surface_t, UInt32) -> Void = { GhosttyFFI.surfaceSetDisplayID($0, displayID: $1) }
+    static let surfaceKeyFunction: (ghostty_surface_t, ghostty_input_key_s) -> Bool = { GhosttyFFI.surfaceKey($0, event: $1) }
+    static let surfaceKeyTranslationModsFunction: (ghostty_surface_t, ghostty_input_mods_e) -> ghostty_input_mods_e = { GhosttyFFI.surfaceKeyTranslationMods($0, mods: $1) }
+    static let surfacePreeditFunction: (ghostty_surface_t, UnsafePointer<CChar>?, UInt) -> Void = { GhosttyFFI.surfacePreedit($0, text: $1, len: $2) }
     #endif
 
     /// Unique identifier for this surface.
@@ -313,7 +319,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     @discardableResult
     func sendKey(_ event: ghostty_input_key_s) -> Bool {
         guard let surface else { return false }
-        return GhosttyFFI.surfaceKey(surface, event: event)
+        return Self.surfaceKeyFunction(surface, event)
     }
 
     /// Check if a key event matches a surface binding.
@@ -325,7 +331,7 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
     /// Get the key translation mods for input handling.
     func keyTranslationMods(_ mods: ghostty_input_mods_e) -> ghostty_input_mods_e {
         guard let surface else { return mods }
-        return GhosttyFFI.surfaceKeyTranslationMods(surface, mods: mods)
+        return Self.surfaceKeyTranslationModsFunction(surface, mods)
     }
 
     /// Send composed text to the surface.
@@ -344,10 +350,10 @@ final class GhosttySurfaceController: Identifiable, GhosttyColorSchemeReceiving 
         if let text, !text.isEmpty {
             let len = text.utf8CString.count
             text.withCString { ptr in
-                GhosttyFFI.surfacePreedit(surface, text: ptr, len: UInt(len - 1))
+                Self.surfacePreeditFunction(surface, ptr, UInt(len - 1))
             }
         } else {
-            GhosttyFFI.surfacePreedit(surface, text: nil, len: 0)
+            Self.surfacePreeditFunction(surface, nil, 0)
         }
     }
 
