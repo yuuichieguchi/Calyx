@@ -97,16 +97,58 @@ struct WindowSnapshot: Codable, Equatable {
     }
 
     func removingEmptyTabGroups() -> WindowSnapshot? {
-        let nonEmptyGroups = groups.filter { !$0.tabs.isEmpty }
-        guard !nonEmptyGroups.isEmpty else { return nil }
-        let activeGroupStillExists = activeGroupID.map { id in
-            nonEmptyGroups.contains { $0.id == id }
-        } ?? false
+        let rawParents: [UUID: UUID?] = Dictionary(
+            groups.map { ($0.id, $0.parentGroupID) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let sanitized: [TabGroupSnapshot] = groups.map { group in
+            guard let pid = group.parentGroupID else { return group }
+            guard pid != group.id,
+                  let parentParent = rawParents[pid],
+                  parentParent == nil else {
+                return TabGroupSnapshot(
+                    id: group.id,
+                    name: group.name,
+                    color: group.color,
+                    tabs: group.tabs,
+                    activeTabID: group.activeTabID,
+                    isCollapsed: group.isCollapsed,
+                    parentGroupID: nil
+                )
+            }
+            return group
+        }
+
+        let nonEmptyChildren = sanitized.filter { $0.parentGroupID != nil && !$0.tabs.isEmpty }
+        let parentIDsWithChildren = Set(nonEmptyChildren.compactMap(\.parentGroupID))
+
+        var keptGroups: [TabGroupSnapshot] = []
+        for parent in sanitized where parent.parentGroupID == nil {
+            if !parent.tabs.isEmpty || parentIDsWithChildren.contains(parent.id) {
+                keptGroups.append(parent)
+                keptGroups.append(contentsOf: nonEmptyChildren.filter { $0.parentGroupID == parent.id })
+            }
+        }
+
+        guard keptGroups.contains(where: { !$0.tabs.isEmpty }) else { return nil }
+
+        let resolvedActiveGroupID: UUID?
+        if let aid = activeGroupID, let activeSnap = keptGroups.first(where: { $0.id == aid }) {
+            if !activeSnap.tabs.isEmpty {
+                resolvedActiveGroupID = aid
+            } else {
+                resolvedActiveGroupID = keptGroups.first(where: { $0.parentGroupID == aid && !$0.tabs.isEmpty })?.id
+                    ?? keptGroups.first(where: { !$0.tabs.isEmpty })?.id
+            }
+        } else {
+            resolvedActiveGroupID = keptGroups.first(where: { !$0.tabs.isEmpty })?.id
+        }
+
         return WindowSnapshot(
             id: id,
             frame: frame,
-            groups: nonEmptyGroups,
-            activeGroupID: activeGroupStillExists ? activeGroupID : nonEmptyGroups.first?.id,
+            groups: keptGroups,
+            activeGroupID: resolvedActiveGroupID,
             showSidebar: showSidebar,
             sidebarWidth: sidebarWidth,
             isFullScreen: isFullScreen
@@ -121,18 +163,20 @@ struct TabGroupSnapshot: Codable, Equatable {
     let tabs: [TabSnapshot]
     let activeTabID: UUID?
     let isCollapsed: Bool
+    let parentGroupID: UUID?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, color, tabs, activeTabID, isCollapsed
+        case id, name, color, tabs, activeTabID, isCollapsed, parentGroupID
     }
 
-    init(id: UUID = UUID(), name: String = "Default", color: String? = nil, tabs: [TabSnapshot] = [], activeTabID: UUID? = nil, isCollapsed: Bool = false) {
+    init(id: UUID = UUID(), name: String = "Default", color: String? = nil, tabs: [TabSnapshot] = [], activeTabID: UUID? = nil, isCollapsed: Bool = false, parentGroupID: UUID? = nil) {
         self.id = id
         self.name = name
         self.color = color
         self.tabs = tabs
         self.activeTabID = activeTabID
         self.isCollapsed = isCollapsed
+        self.parentGroupID = parentGroupID
     }
 
     init(from decoder: Decoder) throws {
@@ -143,6 +187,18 @@ struct TabGroupSnapshot: Codable, Equatable {
         tabs = try container.decode([TabSnapshot].self, forKey: .tabs)
         activeTabID = try container.decodeIfPresent(UUID.self, forKey: .activeTabID)
         isCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+        parentGroupID = try container.decodeIfPresent(UUID.self, forKey: .parentGroupID)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(color, forKey: .color)
+        try container.encode(tabs, forKey: .tabs)
+        try container.encodeIfPresent(activeTabID, forKey: .activeTabID)
+        try container.encode(isCollapsed, forKey: .isCollapsed)
+        try container.encodeIfPresent(parentGroupID, forKey: .parentGroupID)
     }
 }
 
@@ -244,7 +300,8 @@ extension TabGroup {
             color: color.rawValue,
             tabs: persistedTabs,
             activeTabID: activeTabID(ifOnlyTabsRemain: Set(persistedTabs.map(\.id))),
-            isCollapsed: isCollapsed
+            isCollapsed: isCollapsed,
+            parentGroupID: parentGroupID
         )
     }
 }
@@ -298,7 +355,8 @@ extension TabGroup {
             color: color,
             isCollapsed: snapshot.isCollapsed,
             tabs: tabs,
-            activeTabID: activeTabStillExists ? snapshot.activeTabID : tabs.first?.id
+            activeTabID: activeTabStillExists ? snapshot.activeTabID : tabs.first?.id,
+            parentGroupID: snapshot.parentGroupID
         )
     }
 }

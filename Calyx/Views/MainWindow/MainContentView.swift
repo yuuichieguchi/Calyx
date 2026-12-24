@@ -22,6 +22,7 @@ struct MainContentView: View {
     var onGroupSelected: ((UUID) -> Void)?
     var onNewTab: (() -> Void)?
     var onNewGroup: (() -> Void)?
+    var onNewSubgroup: ((UUID) -> Void)?
     var onCloseTab: ((UUID) -> Void)?
     /// Promotes a preview diff tab to permanent (issue #51): tab-bar /
     /// sidebar double-click on a preview tab, or its "Keep Open" item.
@@ -134,6 +135,7 @@ struct MainContentView: View {
                             onGroupSelected: onGroupSelected,
                             onTabSelected: onTabSelected,
                             onNewGroup: onNewGroup,
+                            onNewSubgroup: onNewSubgroup,
                             onCloseTab: onCloseTab,
                             onKeepTabOpen: onKeepTabOpen,
                             onCloseOtherTabs: onCloseOtherTabs,

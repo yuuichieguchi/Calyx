@@ -53,12 +53,12 @@ final class MissionMapSnapshotBuilderTests: XCTestCase {
 
     private func pane(
         surfaceID: UUID = UUID(), windowID: UUID = UUID(), groupID: UUID = UUID(),
-        groupName: String = "Default", tabID: UUID = UUID(), tabTitle: String = "Shell",
+        groupName: String = "Default", parentGroupName: String? = nil, tabID: UUID = UUID(), tabTitle: String = "Shell",
         title: String? = nil, cwd: String? = "/Users/dev/project", isFocused: Bool = false,
         agentKind: String? = nil, calyxSessionID: String? = nil
     ) -> CockpitPaneInfo {
         CockpitPaneInfo(
-            surfaceID: surfaceID, windowID: windowID, groupName: groupName, tabID: tabID,
+            surfaceID: surfaceID, windowID: windowID, groupName: groupName, parentGroupName: parentGroupName, tabID: tabID,
             tabTitle: tabTitle, title: title, cwd: cwd, isFocused: isFocused,
             agentKind: agentKind, calyxSessionID: calyxSessionID
         )
@@ -838,5 +838,25 @@ final class MissionMapSnapshotBuilderTests: XCTestCase {
         ))
 
         XCTAssertEqual(result.cards.first?.usage, row)
+    }
+
+    func test_build_nestedGroupsWithSameChildName_produceDistinctLanes() {
+        let paneA = pane(surfaceID: UUID(), groupName: "Agents", parentGroupName: "Auto Order Entry")
+        let paneB = pane(surfaceID: UUID(), groupName: "Agents", parentGroupName: "Inventory Sync")
+        let topPane = pane(surfaceID: UUID(), groupName: "Default", parentGroupName: nil)
+
+        let result = MissionMapSnapshotBuilder.build(input: input(panes: [paneA, paneB, topPane]))
+
+        XCTAssertEqual(result.groups.map(\.name), [
+            "Auto Order Entry / Agents",
+            "Inventory Sync / Agents",
+            "Default",
+        ])
+        XCTAssertEqual(result.cards.map(\.groupName), [
+            "Auto Order Entry / Agents",
+            "Inventory Sync / Agents",
+            "Default",
+        ])
+        XCTAssertNotEqual(result.cards[0].groupID, result.cards[1].groupID)
     }
 }

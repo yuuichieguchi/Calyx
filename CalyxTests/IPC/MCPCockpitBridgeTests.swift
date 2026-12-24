@@ -88,12 +88,14 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
 
     var createTabResult: Result<CockpitNewTab, Error> = .failure(CockpitAccessError.appUnavailable)
     private(set) var recordedCreateTabGroupName: String?
+    private(set) var recordedCreateTabParentGroupName: String?
     private(set) var recordedCreateTabCwd: String?
     private(set) var createTabCallCount = 0
 
     var moveTabResult: Result<CockpitMovedTab, Error> = .failure(CockpitAccessError.appUnavailable)
     private(set) var recordedMoveTabTarget: CockpitTabTarget?
     private(set) var recordedMoveTabGroupName: String?
+    private(set) var recordedMoveTabParentGroupName: String?
     private(set) var recordedMoveTabCreateIfMissing: Bool?
     private(set) var moveTabCallCount = 0
 
@@ -152,9 +154,10 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
         }
     }
 
-    func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab {
+    func createTab(groupName: String?, parentGroupName: String?, cwd: String?) throws -> CockpitNewTab {
         createTabCallCount += 1
         recordedCreateTabGroupName = groupName
+        recordedCreateTabParentGroupName = parentGroupName
         recordedCreateTabCwd = cwd
         switch createTabResult {
         case .success(let tab): return tab
@@ -162,10 +165,11 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
         }
     }
 
-    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+    func moveTab(target: CockpitTabTarget, groupName: String, parentGroupName: String?, createIfMissing: Bool) throws -> CockpitMovedTab {
         moveTabCallCount += 1
         recordedMoveTabTarget = target
         recordedMoveTabGroupName = groupName
+        recordedMoveTabParentGroupName = parentGroupName
         recordedMoveTabCreateIfMissing = createIfMissing
         switch moveTabResult {
         case .success(let moved): return moved
@@ -445,12 +449,52 @@ final class MCPCockpitBridgeTests: XCTestCase {
         let result = try await bridge.handleToolCall(name: "tab_create", arguments: [:])
 
         XCTAssertNil(access.recordedCreateTabGroupName, "no group_name argument must pass nil through to createTab")
+        XCTAssertNil(access.recordedCreateTabParentGroupName, "no parent_group argument must pass nil through to createTab")
         XCTAssertNil(access.recordedCreateTabCwd, "no cwd argument must pass nil through to createTab")
 
         let json = try jsonDict(result)
         XCTAssertEqual(json["tab_id"] as? String, newTab.tabID.uuidString)
         XCTAssertEqual(json["surface_id"] as? String, newTab.surfaceID.uuidString)
         XCTAssertEqual(json["group_name"] as? String, newTab.groupName)
+        XCTAssertNil(json["parent_group"])
+    }
+
+    func test_tabCreate_parentGroup_trimmedAndReturned_andValidationRejectsBadInput() async throws {
+        let access = FakeCockpitAccess()
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        await expectInvalidArgument(
+            name: "parent_group", toolName: "tab_create", arguments: ["group_name": "Agents", "parent_group": "  \n "], bridge: bridge
+        )
+        await expectInvalidArgument(
+            name: "parent_group", toolName: "tab_create", arguments: ["parent_group": "Auto Order Entry"], bridge: bridge
+        )
+        XCTAssertEqual(access.createTabCallCount, 0)
+
+        let newTab = CockpitNewTab(tabID: UUID(), surfaceID: UUID(), groupName: "Agents", parentGroupName: "Auto Order Entry")
+        access.createTabResult = .success(newTab)
+
+        let result = try await bridge.handleToolCall(
+            name: "tab_create",
+            arguments: ["group_name": " Agents ", "parent_group": " Auto Order Entry "]
+        )
+        XCTAssertEqual(access.recordedCreateTabGroupName, "Agents")
+        XCTAssertEqual(access.recordedCreateTabParentGroupName, "Auto Order Entry")
+        let json = try jsonDict(result)
+        XCTAssertEqual(json["group_name"] as? String, "Agents")
+        XCTAssertEqual(json["parent_group"] as? String, "Auto Order Entry")
+
+        access.createTabResult = .failure(CockpitAccessError.nestingDepthExceeded("Agents"))
+        await expectError(
+            .nestingDepthExceeded("Agents"),
+            name: "tab_create",
+            arguments: ["group_name": "Deep", "parent_group": "Agents"],
+            bridge: bridge
+        )
+        XCTAssertEqual(
+            MCPCockpitBridgeError.nestingDepthExceeded("Agents").errorDescription,
+            "Cannot nest under tab group \"Agents\": tab groups support only one level of nesting."
+        )
     }
 
     func test_tabCreate_groupNameAndCwd_passedThrough() async throws {
@@ -713,6 +757,76 @@ final class MCPCockpitBridgeTests: XCTestCase {
             arguments: ["tab_id": tabID.uuidString, "group_name": "Ops"]
         )
         XCTAssertTrue(approvals.pending.isEmpty, "tab_move must never submit to ApprovalInboxStore")
+    }
+
+    func test_tabMove_parentGroup_trimmedReturnedAndValidated() async throws {
+        let access = FakeCockpitAccess()
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+        let tabID = UUID()
+
+        await expectInvalidArgument(
+            name: "parent_group",
+            toolName: "tab_move",
+            arguments: ["tab_id": tabID.uuidString, "group_name": "Agents", "parent_group": "   "],
+            bridge: bridge
+        )
+        XCTAssertEqual(access.moveTabCallCount, 0)
+
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Agents",
+            fromParentGroupName: "Project A",
+            groupName: "Agents",
+            parentGroupName: "Project B",
+            moved: true,
+            createdGroup: true
+        ))
+
+        let result = try await bridge.handleToolCall(
+            name: "tab_move",
+            arguments: [
+                "tab_id": tabID.uuidString,
+                "group_name": " Agents ",
+                "parent_group": " Project B ",
+                "create_if_missing": true,
+            ]
+        )
+        XCTAssertEqual(access.recordedMoveTabGroupName, "Agents")
+        XCTAssertEqual(access.recordedMoveTabParentGroupName, "Project B")
+        let json = try jsonDict(result)
+        XCTAssertEqual(json["from_parent_group"] as? String, "Project A")
+        XCTAssertEqual(json["parent_group"] as? String, "Project B")
+
+        access.moveTabResult = .failure(CockpitAccessError.nestingDepthExceeded("Agents"))
+        await expectError(
+            .nestingDepthExceeded("Agents"),
+            name: "tab_move",
+            arguments: ["tab_id": tabID.uuidString, "group_name": "Deep", "parent_group": "Agents"],
+            bridge: bridge
+        )
+    }
+
+    func test_paneList_includesParentGroupWhenPresent_omitsWhenNil() async throws {
+        let access = FakeCockpitAccess()
+        let topPane = CockpitPaneInfo(
+            surfaceID: UUID(), windowID: UUID(), groupName: "Default",
+            tabID: UUID(), tabTitle: "zsh", title: nil, cwd: nil,
+            isFocused: true, agentKind: nil, calyxSessionID: nil
+        )
+        let nestedPane = CockpitPaneInfo(
+            surfaceID: UUID(), windowID: UUID(), groupName: "Agents", parentGroupName: "Auto Order Entry",
+            tabID: UUID(), tabTitle: "worker", title: nil, cwd: nil,
+            isFocused: false, agentKind: nil, calyxSessionID: nil
+        )
+        access.panes = [topPane, nestedPane]
+        let bridge = MCPCockpitBridge(access: access, sessionSurfaceMap: SessionSurfaceMap())
+
+        let result = try await bridge.handleToolCall(name: "pane_list", arguments: [:])
+        let json = try jsonDict(result)
+        let panes = try XCTUnwrap(json["panes"] as? [[String: Any]])
+        XCTAssertEqual(panes.count, 2)
+        XCTAssertFalse(panes[0].keys.contains("parent_group"))
+        XCTAssertEqual(panes[1]["parent_group"] as? String, "Auto Order Entry")
     }
 
     // MARK: - Unknown tool

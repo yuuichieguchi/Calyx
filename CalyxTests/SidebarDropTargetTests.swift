@@ -497,4 +497,46 @@ final class SidebarDropTargetTests: XCTestCase {
         XCTAssertNil(state.tabDropTarget, file: file, line: line)
         XCTAssertNil(state.groupDropIndex, file: file, line: line)
     }
+
+    // MARK: - Nested groups
+
+    func test_groupDropIndex_topLevelIncludesChildSectionFrames_andSubgroupsReorderAmongSiblings() {
+        let p1 = UUID(), c1 = UUID(), c2 = UUID(), p2 = UUID()
+        let c1Frame = rect(44, 84)
+        let c2Frame = rect(90, 130)
+        let layout = SidebarLayoutSnapshot(groups: [
+            .init(
+                id: p1, parentGroupID: nil, isCollapsed: false, headerFrame: rect(0, 20),
+                tabs: [.init(id: UUID(), frame: rect(24, 40))],
+                childSectionFrames: [c1Frame, c2Frame]
+            ),
+            .init(id: c1, parentGroupID: p1, isCollapsed: false, headerFrame: rect(44, 64),
+                  tabs: [.init(id: UUID(), frame: rect(64, 84))]),
+            .init(id: c2, parentGroupID: p1, isCollapsed: false, headerFrame: rect(90, 110),
+                  tabs: [.init(id: UUID(), frame: rect(110, 130))]),
+            .init(id: p2, parentGroupID: nil, isCollapsed: false, headerFrame: rect(140, 160),
+                  tabs: [.init(id: UUID(), frame: rect(164, 184))]),
+        ])
+
+        // Subgroup c2 dragged above c1's midY (64) -> sibling index 0.
+        XCTAssertEqual(SidebarDropResolver.groupDropIndex(draggedGroupID: c2, dragMidY: 50, layout: layout), 0)
+        // Subgroup c1 dragged down past c2 (110) but still inside p1 -> sibling index 1 (never counts p2).
+        XCTAssertEqual(SidebarDropResolver.groupDropIndex(draggedGroupID: c1, dragMidY: 500, layout: layout), 1)
+        // Top-level p2 dragged to midY 80 is below p1's header (mid 10) but above p1's full section mid (65) -> wait: 80 > 65 so stays at index 1; at 60 moves to 0.
+        XCTAssertNil(SidebarDropResolver.groupDropIndex(draggedGroupID: p2, dragMidY: 80, layout: layout))
+        XCTAssertEqual(SidebarDropResolver.groupDropIndex(draggedGroupID: p2, dragMidY: 60, layout: layout), 0)
+    }
+
+    func test_sidebarLayoutSnapshot_omitsChildrenOfCollapsedParent() {
+        let p = TabGroup(name: "Project", isCollapsed: true, tabs: [Tab(title: "Orch")])
+        let c = TabGroup(name: "Agents", isCollapsed: false, tabs: [Tab(title: "Worker")], parentGroupID: p.id)
+
+        let snap = SidebarLayoutSnapshot(
+            groups: [p, c],
+            tabFrames: [:],
+            headerFrames: [p.id: rect(0, 20)]
+        )
+
+        XCTAssertEqual(snap?.groups.map(\.id), [p.id])
+    }
 }

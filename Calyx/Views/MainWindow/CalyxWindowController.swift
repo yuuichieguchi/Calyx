@@ -863,6 +863,14 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         commandRegistry.register(PaletteCommand(id: "group.new", title: "New Group", shortcut: "Ctrl+Shift+N", category: "Groups") { [weak self] in
             self?.createNewGroup()
         })
+        commandRegistry.register(PaletteCommand(
+            id: "group.newSubgroup",
+            title: "New Subgroup",
+            category: "Groups",
+            isAvailable: { [weak self] in self?.windowSession.activeGroup != nil }
+        ) { [weak self] in
+            self?.createNewSubgroup()
+        })
         commandRegistry.register(PaletteCommand(id: "group.close", title: "Close Group", shortcut: "Ctrl+Shift+W", category: "Groups") { [weak self] in
             self?.closeActiveGroup()
         })
@@ -1603,8 +1611,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// place instead of closing it.
     private func isLastPaneEverywhere(tab: Tab, group: TabGroup) -> Bool {
         !tab.splitTree.isEmpty && !tab.splitTree.isSplit
-            && group.tabs.count == 1
-            && windowSession.groups.count == 1
+            && windowSession.totalTabCount == 1
     }
 
     /// `session.detach`/`session.kill` command palette actions' shared
@@ -1675,6 +1682,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             onGroupSelected: { [weak self] groupID in self?.switchToGroup(id: groupID) },
             onNewTab: { [weak self] in self?.createNewTab() },
             onNewGroup: { [weak self] in self?.createNewGroup() },
+            onNewSubgroup: { [weak self] parentID in self?.createNewSubgroup(underParentID: parentID) },
             onCloseTab: { [weak self] tabID in self?.closeTab(id: tabID) },
             onKeepTabOpen: { [weak self] tabID in self?.keepTabOpen(id: tabID) },
             onCloseOtherTabs: { [weak self] tabID in
@@ -1774,9 +1782,122 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         requestSave()
     }
 
+    private func availableCockpitGroupNames() -> [String] {
+        let names = windowSession.groups.map { group in
+            if let parent = windowSession.parentGroup(of: group) {
+                return "\(parent.name) / \(group.name)"
+            }
+            return group.name
+        }
+        return Array(Set(names)).sorted()
+    }
+
+    /// Resolves `(parentGroupName, groupName)` within this window.
+    /// Does not modify any group's `isCollapsed` state (I7).
+    private func resolveCockpitDestinationGroup(
+        groupName: String,
+        parentGroupName: String?,
+        createIfMissing: Bool
+    ) throws -> (group: TabGroup, createdGroups: [TabGroup]) {
+        if let parentName = parentGroupName {
+            let parent: TabGroup
+            var created: [TabGroup] = []
+            if let existingParent = windowSession.topLevelGroups.first(where: { $0.name == parentName }) {
+                parent = existingParent
+            } else if windowSession.groups.contains(where: { $0.parentGroupID != nil && $0.name == parentName }) {
+                throw CockpitAccessError.nestingDepthExceeded(parentName)
+            } else if createIfMissing {
+                let color = TabGroupColor.nextColor(excluding: windowSession.groups.map(\.color))
+                let newParent = TabGroup(name: parentName, color: color)
+                windowSession.addGroup(newParent)
+                parent = newParent
+                created.append(newParent)
+            } else {
+                throw CockpitAccessError.groupNotFound(
+                    name: "\(parentName) / \(groupName)",
+                    available: availableCockpitGroupNames()
+                )
+            }
+
+            if let existingChild = windowSession.childGroups(of: parent.id).first(where: { $0.name == groupName }) {
+                return (existingChild, created)
+            } else if createIfMissing {
+                let newChild = TabGroup(name: groupName, color: parent.color, parentGroupID: parent.id)
+                windowSession.addGroup(newChild)
+                created.append(newChild)
+                return (newChild, created)
+            } else {
+                throw CockpitAccessError.groupNotFound(
+                    name: "\(parentName) / \(groupName)",
+                    available: availableCockpitGroupNames()
+                )
+            }
+        }
+
+        if let existing = windowSession.topLevelGroups.first(where: { $0.name == groupName }) {
+            return (existing, [])
+        } else if createIfMissing {
+            let color = TabGroupColor.nextColor(excluding: windowSession.groups.map(\.color))
+            let newGroup = TabGroup(name: groupName, color: color)
+            windowSession.addGroup(newGroup)
+            return (newGroup, [newGroup])
+        } else {
+            throw CockpitAccessError.groupNotFound(name: groupName, available: availableCockpitGroupNames())
+        }
+    }
+
+    private func rollbackEmptyCreatedGroups(_ created: [TabGroup]) {
+        for group in created.reversed() where group.tabs.isEmpty && windowSession.childGroups(of: group.id).isEmpty {
+            windowSession.removeGroup(id: group.id)
+        }
+    }
+
+    func cockpitCreateTab(
+        groupName: String?,
+        parentGroupName: String? = nil,
+        cwd: String?,
+        app: ghostty_app_t
+    ) throws -> CockpitNewTab {
+        if parentGroupName != nil && groupName == nil {
+            throw CockpitAccessError.tabCreationFailed
+        }
+
+        let destGroup: TabGroup
+        let createdGroups: [TabGroup]
+        if let groupName {
+            let resolved = try resolveCockpitDestinationGroup(
+                groupName: groupName,
+                parentGroupName: parentGroupName,
+                createIfMissing: true
+            )
+            destGroup = resolved.group
+            createdGroups = resolved.createdGroups
+        } else {
+            guard let activeGroup = windowSession.activeGroup else {
+                throw CockpitAccessError.tabCreationFailed
+            }
+            destGroup = activeGroup
+            createdGroups = []
+        }
+
+        guard let newSurfaceID = performCreateNewTab(app: app, spawnCwd: cwd, inGroup: destGroup),
+              let newTab = destGroup.tabs.first(where: { $0.splitTree.allLeafIDs().contains(newSurfaceID) }) else {
+            rollbackEmptyCreatedGroups(createdGroups)
+            throw CockpitAccessError.tabCreationFailed
+        }
+
+        return CockpitNewTab(
+            tabID: newTab.id,
+            surfaceID: newSurfaceID,
+            groupName: destGroup.name,
+            parentGroupName: windowSession.parentGroup(of: destGroup)?.name
+        )
+    }
+
     func cockpitMoveTab(
         target: CockpitTabTarget,
         toGroupNamed groupName: String,
+        parentGroupNamed parentGroupName: String? = nil,
         createIfMissing: Bool
     ) throws -> CockpitMovedTab {
         let tab: Tab
@@ -1796,35 +1917,35 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             (tab, sourceGroup) = found
         }
 
-        if sourceGroup.name == groupName {
+        let sourceParentName = windowSession.parentGroup(of: sourceGroup)?.name
+
+        if let parentName = parentGroupName,
+           !windowSession.topLevelGroups.contains(where: { $0.name == parentName }),
+           windowSession.groups.contains(where: { $0.parentGroupID != nil && $0.name == parentName }) {
+            throw CockpitAccessError.nestingDepthExceeded(parentName)
+        }
+
+        if sourceGroup.name == groupName && sourceParentName == parentGroupName {
             return CockpitMovedTab(
                 tabID: tab.id,
                 fromGroupName: sourceGroup.name,
+                fromParentGroupName: sourceParentName,
                 groupName: sourceGroup.name,
+                parentGroupName: sourceParentName,
                 moved: false,
                 createdGroup: false
             )
         }
 
-        let destGroup: TabGroup
-        let createdGroup: Bool
-        if let existing = windowSession.groups.first(where: { $0.name == groupName }) {
-            destGroup = existing
-            createdGroup = false
-        } else if createIfMissing {
-            let newGroup = TabGroup(name: groupName)
-            windowSession.addGroup(newGroup)
-            destGroup = newGroup
-            createdGroup = true
-        } else {
-            let available = Array(Set(windowSession.groups.map(\.name))).sorted()
-            throw CockpitAccessError.groupNotFound(name: groupName, available: available)
-        }
+        let (destGroup, createdGroups) = try resolveCockpitDestinationGroup(
+            groupName: groupName,
+            parentGroupName: parentGroupName,
+            createIfMissing: createIfMissing
+        )
+        let createdGroup = !createdGroups.isEmpty
 
         guard windowSession.moveTab(id: tab.id, toGroup: destGroup.id, at: destGroup.tabs.count) else {
-            if createdGroup && destGroup.tabs.isEmpty {
-                windowSession.removeGroup(id: destGroup.id)
-            }
+            rollbackEmptyCreatedGroups(createdGroups)
             switch target {
             case .tabID(let id): throw CockpitAccessError.tabNotFound(id)
             case .surfaceID(let id): throw CockpitAccessError.paneNotFound(id)
@@ -1836,17 +1957,18 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         return CockpitMovedTab(
             tabID: tab.id,
             fromGroupName: sourceGroup.name,
+            fromParentGroupName: sourceParentName,
             groupName: destGroup.name,
+            parentGroupName: windowSession.parentGroup(of: destGroup)?.name,
             moved: true,
             createdGroup: createdGroup
         )
     }
 
-    /// Moves the group `groupID` to `toIndex` (its final position). Not
-    /// `private`: test access (`CalyxWindowControllerMoveTabToGroupTests`).
+    /// Moves the group `groupID` to `toIndex` among its siblings (its final
+    /// position). Not `private`: test access (`CalyxWindowControllerMoveTabToGroupTests`).
     func moveGroup(id groupID: UUID, toIndex: Int) {
-        guard let fromIndex = windowSession.groups.firstIndex(where: { $0.id == groupID }) else { return }
-        windowSession.moveGroup(fromIndex: fromIndex, toIndex: toIndex)
+        windowSession.moveGroup(id: groupID, toSiblingIndex: toIndex)
         refreshHostingView()
         requestSave()
     }
@@ -2181,9 +2303,9 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// Returns the new tab's leaf surface ID, or nil when no tab was
     /// created.
     @discardableResult
-    func createNewTab(inheritedConfig: Any? = nil, host: String? = nil, spawnCwd: String? = nil, spawnArgv: [String]? = nil) -> UUID? {
+    func createNewTab(inheritedConfig: Any? = nil, host: String? = nil, spawnCwd: String? = nil, spawnArgv: [String]? = nil, inGroup targetGroup: TabGroup? = nil) -> UUID? {
         guard let app = GhosttyAppController.shared.app else { return nil }
-        return performCreateNewTab(app: app, inheritedConfig: inheritedConfig, host: host, spawnCwd: spawnCwd, spawnArgv: spawnArgv)
+        return performCreateNewTab(app: app, inheritedConfig: inheritedConfig, host: host, spawnCwd: spawnCwd, spawnArgv: spawnArgv, inGroup: targetGroup)
     }
 
     /// `createNewTab`'s body, taking `app` directly instead of resolving
@@ -2221,8 +2343,8 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// parameter from the caller, is what makes this method drivable by
     /// a test in the first place.
     @discardableResult
-    func performCreateNewTab(app: ghostty_app_t, inheritedConfig: Any? = nil, host: String? = nil, spawnCwd: String? = nil, spawnArgv: [String]? = nil) -> UUID? {
-        guard let window = self.window, let group = windowSession.activeGroup else { return nil }
+    func performCreateNewTab(app: ghostty_app_t, inheritedConfig: Any? = nil, host: String? = nil, spawnCwd: String? = nil, spawnArgv: [String]? = nil, inGroup targetGroup: TabGroup? = nil) -> UUID? {
+        guard let window = self.window, let group = targetGroup ?? windowSession.activeGroup else { return nil }
 
         let tab = Tab()
         let targetSize = expectedSingleTerminalSize()
@@ -2253,11 +2375,12 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
 
         tab.splitTree = SplitTree(leafID: surfaceID)
 
-        // Pause current tab
-        activeTab?.registry.pauseAll()
+        // Pause/defocus current tab before moving active selection.
+        deactivateCurrentTab()
 
         group.addTab(tab)
         group.activeTabID = tab.id
+        windowSession.activeGroupID = group.id
 
         rebuildSplitContainer()
         updateLayout()
@@ -2654,14 +2777,17 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func switchToGroup(id groupID: UUID) {
-        guard windowSession.groups.contains(where: { $0.id == groupID }) else {
+        guard let clicked = windowSession.groups.first(where: { $0.id == groupID }) else {
             logger.warning("Attempted to switch to non-existent group: \(groupID)")
             return
         }
-        guard windowSession.activeGroupID != groupID else { return }
+        let target: TabGroup? = !clicked.tabs.isEmpty
+            ? clicked
+            : windowSession.childGroups(of: clicked.id).first(where: { !$0.tabs.isEmpty })
+        guard let target, windowSession.activeGroupID != target.id else { return }
 
         deactivateCurrentTab()
-        windowSession.activeGroupID = groupID
+        windowSession.activeGroupID = target.id
         activateCurrentTab()
     }
 
@@ -2737,6 +2863,78 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
 
         windowSession.addGroup(group)
         windowSession.activeGroupID = group.id
+
+        rebuildSplitContainer()
+        updateLayout()
+        refreshHostingView()
+
+        restoreFocus()
+        retargetComposeOverlayIfNeeded()
+        requestSave()
+    }
+
+    func createNewSubgroup(underParentID: UUID? = nil) {
+        guard let app = GhosttyAppController.shared.app else { return }
+        performCreateNewSubgroup(app: app, underParentID: underParentID)
+    }
+
+    func performCreateNewSubgroup(app: ghostty_app_t, underParentID: UUID? = nil) {
+        guard let window = self.window else { return }
+
+        let parent: TabGroup
+        if let underParentID {
+            guard let found = windowSession.topLevelGroups.first(where: { $0.id == underParentID }) else {
+                return
+            }
+            parent = found
+        } else {
+            guard let active = windowSession.activeGroup else { return }
+            if let owningParent = windowSession.parentGroup(of: active) {
+                parent = owningParent
+            } else {
+                parent = active
+            }
+        }
+
+        let tab = Tab()
+        let targetSize = expectedSingleTerminalSize()
+        let initialGridSize = expectedSingleTerminalGridSize(
+            targetSize: targetSize,
+            scaleFactor: window.backingScaleFactor
+        )
+
+        var config = GhosttyFFI.surfaceConfigNew()
+        config.scale_factor = Double(window.backingScaleFactor)
+
+        guard let surfaceID = createManagedSurface(
+            tab: tab, app: app, config: config,
+            explicitCwd: nil,
+            sessionFallbackCwd: livePaneCwd(of: activeTab?.splitTree.focusedLeafID, in: activeTab),
+            origin: .tab,
+            initialGridSize: initialGridSize,
+            initialSize: targetSize
+        ) else {
+            logger.error("Failed to create surface for new subgroup")
+            return
+        }
+
+        tab.splitTree = SplitTree(leafID: surfaceID)
+
+        // Pause/defocus current tab
+        deactivateCurrentTab()
+
+        // Interactive user creation expands the parent so the new subgroup is visible.
+        parent.isCollapsed = false
+        let subgroup = TabGroup(
+            name: WindowSession.nextDefaultGroupName(existing: windowSession.groups.map(\.name)),
+            color: parent.color,
+            tabs: [tab],
+            activeTabID: tab.id,
+            parentGroupID: parent.id
+        )
+
+        windowSession.addGroup(subgroup)
+        windowSession.activeGroupID = subgroup.id
 
         rebuildSplitContainer()
         updateLayout()
@@ -3905,12 +4103,14 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         }
         for victim in tabsToClose { closingTabIDs.remove(victim.tab.id) }
 
-        for group in emptyGroups {
-            guard let current = windowSession.groups.first(where: { $0.id == group.id }), current.tabs.isEmpty else { continue }
+        for group in emptyGroups.reversed() {
+            guard let current = windowSession.groups.first(where: { $0.id == group.id }),
+                  current.tabs.isEmpty,
+                  windowSession.childGroups(of: current.id).isEmpty else { continue }
             windowSession.removeGroup(id: group.id)
         }
 
-        if windowSession.groups.isEmpty || windowSession.activeGroup?.activeTab == nil {
+        if windowSession.totalTabCount == 0 || windowSession.activeGroup?.activeTab == nil {
             closeLastWindow()
             requestSave()
             return
@@ -3955,20 +4155,39 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
     /// unknown `groupID` (not present in `windowSession.groups`) is a
     /// no-op.
     func closeGroups(relativeTo groupID: UUID, mode: GroupCloseMode) {
-        let groups = windowSession.groups
-        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        guard let target = windowSession.groups.first(where: { $0.id == groupID }) else { return }
         let victims: [TabGroup]
         let prompt: CloseConfirmation.Prompt
-        switch mode {
-        case .this:
-            victims = [groups[index]]
-            prompt = .closeGroup
-        case .others:
-            victims = groups.filter { $0.id != groupID }
-            prompt = .closeOtherGroups
-        case .below:
-            victims = Array(groups[(index + 1)...])
-            prompt = .closeGroupsBelow
+        if let parentID = target.parentGroupID {
+            let siblings = windowSession.childGroups(of: parentID)
+            guard let index = siblings.firstIndex(where: { $0.id == groupID }) else { return }
+            switch mode {
+            case .this:
+                victims = [siblings[index]]
+                prompt = .closeGroup
+            case .others:
+                victims = siblings.filter { $0.id != groupID }
+                prompt = .closeOtherGroups
+            case .below:
+                victims = Array(siblings[(index + 1)...])
+                prompt = .closeGroupsBelow
+            }
+        } else {
+            let tops = windowSession.topLevelGroups
+            guard let index = tops.firstIndex(where: { $0.id == groupID }) else { return }
+            let topVictims: [TabGroup]
+            switch mode {
+            case .this:
+                topVictims = [tops[index]]
+                prompt = .closeGroup
+            case .others:
+                topVictims = tops.filter { $0.id != groupID }
+                prompt = .closeOtherGroups
+            case .below:
+                topVictims = Array(tops[(index + 1)...])
+                prompt = .closeGroupsBelow
+            }
+            victims = topVictims.flatMap { [$0] + windowSession.childGroups(of: $0.id) }
         }
         guard victims.contains(where: { $0.tabs.contains(where: \.needsCloseConfirmation) }) else {
             closeGroups(victims)
@@ -4508,7 +4727,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         if group.id == windowSession.activeGroupID {
             return .tabBar
         }
-        if windowSession.showSidebar && !group.isCollapsed && windowSession.sidebarMode == .tabs {
+        if windowSession.showSidebar && windowSession.isGroupTabsExpandedInSidebar(group) && windowSession.sidebarMode == .tabs {
             return .sidebar
         }
         return nil
@@ -5431,10 +5650,10 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
             || menuItem.action == #selector(selectPreviousTab(_:)) {
             return (windowSession.activeGroup?.tabs.count ?? 0) > 1
         }
-        // Next/Previous Group — only enabled when more than one group exists.
+        // Next/Previous Group -- only enabled when more than one navigable group exists.
         if menuItem.action == #selector(nextGroup(_:))
             || menuItem.action == #selector(previousGroup(_:)) {
-            return windowSession.groups.count > 1
+            return windowSession.navigableGroups.count > 1
         }
         // Focus Split (4 directions) — only enabled when the active tab has
         // been split (i.e., its SplitTree root is a .split node).

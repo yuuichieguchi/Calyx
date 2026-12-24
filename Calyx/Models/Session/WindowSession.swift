@@ -58,6 +58,72 @@ class WindowSession: Identifiable {
         groups.first { $0.id == activeGroupID }
     }
 
+    var topLevelGroups: [TabGroup] {
+        groups.filter { $0.parentGroupID == nil }
+    }
+
+    func childGroups(of parentID: UUID) -> [TabGroup] {
+        groups.filter { $0.parentGroupID == parentID }
+    }
+
+    func parentGroup(of group: TabGroup) -> TabGroup? {
+        group.parentGroupID.flatMap { pid in groups.first { $0.id == pid } }
+    }
+
+    func totalTabCount(in group: TabGroup) -> Int {
+        group.tabs.count + childGroups(of: group.id).reduce(0) { $0 + $1.tabs.count }
+    }
+
+    func unreadNotificationCount(in group: TabGroup) -> Int {
+        group.tabs.reduce(0) { $0 + $1.unreadNotifications }
+            + childGroups(of: group.id).reduce(0) { total, child in
+                total + child.tabs.reduce(0) { $0 + $1.unreadNotifications }
+            }
+    }
+
+    var totalTabCount: Int {
+        groups.reduce(0) { $0 + $1.tabs.count }
+    }
+
+    var navigableGroups: [TabGroup] {
+        groups.filter { !$0.tabs.isEmpty }
+    }
+
+    func isGroupVisibleInSidebar(_ group: TabGroup) -> Bool {
+        parentGroup(of: group)?.isCollapsed != true
+    }
+
+    func isGroupTabsExpandedInSidebar(_ group: TabGroup) -> Bool {
+        !group.isCollapsed && isGroupVisibleInSidebar(group)
+    }
+
+    /// Clamps invalid parent references (self, orphan, cycle, depth > 1)
+    /// to top-level and emits groups in contiguous pre-order: each
+    /// top-level parent immediately followed by its children.
+    static func canonicalizeGroups(_ raw: [TabGroup]) -> [TabGroup] {
+        let rawParents: [UUID: UUID?] = Dictionary(
+            raw.map { ($0.id, $0.parentGroupID) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for group in raw {
+            guard let pid = group.parentGroupID else { continue }
+            guard pid != group.id,
+                  let parentParent = rawParents[pid],
+                  parentParent == nil else {
+                group.parentGroupID = nil
+                continue
+            }
+        }
+        var result: [TabGroup] = []
+        result.reserveCapacity(raw.count)
+        let tops = raw.filter { $0.parentGroupID == nil }
+        for parent in tops {
+            result.append(parent)
+            result.append(contentsOf: raw.filter { $0.parentGroupID == parent.id })
+        }
+        return result
+    }
+
     init(
         id: UUID = UUID(),
         groups: [TabGroup] = [],
@@ -68,12 +134,19 @@ class WindowSession: Identifiable {
         sidebarWidth: CGFloat = SidebarLayout.defaultWidth
     ) {
         self.id = id
-        self.groups = groups
+        self.groups = Self.canonicalizeGroups(groups)
         self.activeGroupID = activeGroupID
         self.showSidebar = showSidebar
         self.showCommandPalette = showCommandPalette
         self.showComposeOverlay = showComposeOverlay
         self.sidebarWidth = sidebarWidth
+
+        if let aid = self.activeGroupID,
+           let active = self.groups.first(where: { $0.id == aid }),
+           active.tabs.isEmpty,
+           let child = childGroups(of: aid).first(where: { !$0.tabs.isEmpty }) {
+            self.activeGroupID = child.id
+        }
     }
 
     convenience init(initialTab: Tab) {
@@ -82,8 +155,18 @@ class WindowSession: Identifiable {
     }
 
     func addGroup(_ group: TabGroup) {
-        groups.append(group)
-        if activeGroupID == nil {
+        if let pid = group.parentGroupID {
+            if let parentIndex = groups.firstIndex(where: { $0.id == pid && $0.parentGroupID == nil }) {
+                let lastChildIndex = groups.lastIndex(where: { $0.parentGroupID == pid }) ?? parentIndex
+                groups.insert(group, at: lastChildIndex + 1)
+            } else {
+                group.parentGroupID = nil
+                groups.append(group)
+            }
+        } else {
+            groups.append(group)
+        }
+        if activeGroupID == nil || (activeGroup?.tabs.isEmpty == true && !group.tabs.isEmpty) {
             activeGroupID = group.id
         }
     }
@@ -119,28 +202,78 @@ class WindowSession: Identifiable {
             return .switchedTab(groupID: groupID, tabID: newActiveTab.id)
         }
 
-        // Group is now empty — remove it under removeGroup's rule: the
-        // active group moves to the neighbour only if the emptied group
-        // was active.
+        // Keep a parent container alive while it still has child groups.
+        let children = childGroups(of: groupID)
+        if !children.isEmpty {
+            if activeGroupID == groupID {
+                activeGroupID = children.first(where: { !$0.tabs.isEmpty })?.id
+                    ?? navigableGroups.first?.id
+            }
+            if let ag = activeGroup, let tab = ag.activeTab {
+                return .switchedGroup(groupID: ag.id, tabID: tab.id)
+            }
+            return .windowShouldClose
+        }
+
+        // Group is now empty (and has no children) -- remove it under
+        // removeGroup's rule: the active group moves to a neighbour only if
+        // the emptied group was active.
         return removeGroup(id: groupID)
     }
 
     @discardableResult
     func removeGroup(id: UUID) -> TabRemoveResult {
-        guard let index = groups.firstIndex(where: { $0.id == id }) else {
+        guard var index = groups.firstIndex(where: { $0.id == id }) else {
             return .windowShouldClose
         }
 
-        groups.remove(at: index)
+        let removed = groups.remove(at: index)
+        var needsActiveMigration = (activeGroupID == id)
+
+        // Defensive: never leave orphaned children if a parent is removed directly.
+        if removed.parentGroupID == nil {
+            var cleaned: [TabGroup] = []
+            cleaned.reserveCapacity(groups.count)
+            for group in groups {
+                if group.parentGroupID == id {
+                    if !group.tabs.isEmpty {
+                        group.parentGroupID = nil
+                        cleaned.append(group)
+                    } else if activeGroupID == group.id {
+                        needsActiveMigration = true
+                    }
+                } else {
+                    cleaned.append(group)
+                }
+            }
+            groups = cleaned
+        }
+
+        // Cascade empty-parent cleanup when removing its last child.
+        if let pid = removed.parentGroupID,
+           let parentIndex = groups.firstIndex(where: { $0.id == pid }),
+           groups[parentIndex].tabs.isEmpty,
+           childGroups(of: pid).isEmpty {
+            groups.remove(at: parentIndex)
+            if parentIndex < index {
+                index -= 1
+            }
+            if activeGroupID == pid {
+                needsActiveMigration = true
+            }
+        }
 
         if groups.isEmpty {
             activeGroupID = nil
             return .windowShouldClose
         }
 
-        if activeGroupID == id {
-            let newIndex = index < groups.count ? index : groups.count - 1
-            let newGroup = groups[newIndex]
+        if needsActiveMigration || activeGroup == nil || (activeGroup?.tabs.isEmpty == true && !navigableGroups.isEmpty) {
+            let pivot = min(index, groups.count)
+            let fallbackIndex = min(index, groups.count - 1)
+            let newGroup = groups[pivot...].first(where: { !$0.tabs.isEmpty })
+                ?? groups[..<pivot].last(where: { !$0.tabs.isEmpty })
+                ?? groups[fallbackIndex]
             activeGroupID = newGroup.id
 
             if let tab = newGroup.activeTab {
@@ -149,7 +282,7 @@ class WindowSession: Identifiable {
             return .windowShouldClose
         }
 
-        // Removed a non-active group — return current state
+        // Removed a non-active group -- return current state
         if let ag = activeGroup, let tab = ag.activeTab {
             return .switchedGroup(groupID: ag.id, tabID: tab.id)
         }
@@ -158,17 +291,51 @@ class WindowSession: Identifiable {
 
     // MARK: - Moving Groups and Tabs
 
-    /// Moves the group at `fromIndex` so it ends up at `toIndex` (its final
-    /// position, as in `TabGroup.moveTab(fromIndex:toIndex:)`). A no-op if
-    /// either index is out of range or they are equal. `activeGroupID` is
-    /// ID-based, so the selection follows the group without being touched.
-    func moveGroup(fromIndex: Int, toIndex: Int) {
-        guard fromIndex != toIndex,
-              groups.indices.contains(fromIndex),
-              groups.indices.contains(toIndex) else { return }
+    /// Moves `groupID` to `toIndex` among its siblings (top-level groups
+    /// move with all their children as one block; child groups reorder
+    /// within their parent).
+    func moveGroup(id groupID: UUID, toSiblingIndex toIndex: Int) {
+        guard let group = groups.first(where: { $0.id == groupID }) else { return }
+        if let pid = group.parentGroupID {
+            var siblings = childGroups(of: pid)
+            guard let fromIndex = siblings.firstIndex(where: { $0.id == groupID }),
+                  siblings.indices.contains(toIndex),
+                  fromIndex != toIndex else { return }
+            let moved = siblings.remove(at: fromIndex)
+            siblings.insert(moved, at: toIndex)
+            var rebuilt: [TabGroup] = []
+            rebuilt.reserveCapacity(groups.count)
+            for item in groups {
+                if item.parentGroupID == pid { continue }
+                rebuilt.append(item)
+                if item.id == pid {
+                    rebuilt.append(contentsOf: siblings)
+                }
+            }
+            groups = rebuilt
+        } else {
+            var tops = topLevelGroups
+            guard let fromIndex = tops.firstIndex(where: { $0.id == groupID }),
+                  tops.indices.contains(toIndex),
+                  fromIndex != toIndex else { return }
+            let moved = tops.remove(at: fromIndex)
+            tops.insert(moved, at: toIndex)
+            groups = tops.flatMap { [$0] + childGroups(of: $0.id) }
+        }
+    }
 
-        let group = groups.remove(at: fromIndex)
-        groups.insert(group, at: toIndex)
+    /// Moves the top-level group at `fromIndex` so it ends up at `toIndex`
+    /// (its final position among top-level groups, carrying its children
+    /// with it). A no-op if either index is out of range or they are equal.
+    /// `activeGroupID` is ID-based, so the selection follows the group
+    /// without being touched.
+    func moveGroup(fromIndex: Int, toIndex: Int) {
+        let tops = topLevelGroups
+        guard fromIndex != toIndex,
+              tops.indices.contains(fromIndex),
+              tops.indices.contains(toIndex) else { return }
+
+        moveGroup(id: tops[fromIndex].id, toSiblingIndex: toIndex)
     }
 
     /// Moves the tab `tabID` into the group `destGroupID` at `index`
@@ -179,13 +346,8 @@ class WindowSession: Identifiable {
     /// The displayed tab (active tab of the active group) stays displayed:
     /// the destination becomes the active group with it selected. Any other
     /// tab moves without changing either group's selection. A source group
-    /// left empty is removed, as when its last tab is closed.
-    ///
-    /// The source is emptied with `TabGroup.removeTab(id:)`, not
-    /// `removeTab(id:fromGroup:)`, which would also remove the empty group
-    /// and move `activeGroupID` before the tab has arrived anywhere. The
-    /// selection is moved BEFORE `removeGroup(id:)`, so that call takes its
-    /// "removed a non-active group" branch and leaves `activeGroupID` alone.
+    /// left empty is removed (unless it still owns child groups); removing
+    /// the last child of a 0-direct-tab parent cascades to remove that parent.
     @discardableResult
     func moveTab(id tabID: UUID, toGroup destGroupID: UUID, at index: Int) -> Bool {
         guard let (tab, source) = groups.tabAndGroup(tabID: tabID),
@@ -200,7 +362,12 @@ class WindowSession: Identifiable {
             activeGroupID = dest.id
         }
         if source.tabs.isEmpty {
-            removeGroup(id: source.id)
+            let children = childGroups(of: source.id)
+            if children.isEmpty {
+                removeGroup(id: source.id)
+            } else if activeGroupID == source.id {
+                activeGroupID = children.first(where: { !$0.tabs.isEmpty })?.id ?? dest.id
+            }
         }
         return true
     }
@@ -267,20 +434,22 @@ class WindowSession: Identifiable {
     // MARK: - Group Navigation
 
     func nextGroup() {
+        let nav = navigableGroups
         guard let currentID = activeGroupID,
-              let currentIndex = groups.firstIndex(where: { $0.id == currentID }),
-              groups.count > 1 else { return }
+              let currentIndex = nav.firstIndex(where: { $0.id == currentID }),
+              nav.count > 1 else { return }
 
-        let nextIndex = (currentIndex + 1) % groups.count
-        activeGroupID = groups[nextIndex].id
+        let nextIndex = (currentIndex + 1) % nav.count
+        activeGroupID = nav[nextIndex].id
     }
 
     func previousGroup() {
+        let nav = navigableGroups
         guard let currentID = activeGroupID,
-              let currentIndex = groups.firstIndex(where: { $0.id == currentID }),
-              groups.count > 1 else { return }
+              let currentIndex = nav.firstIndex(where: { $0.id == currentID }),
+              nav.count > 1 else { return }
 
-        let prevIndex = (currentIndex - 1 + groups.count) % groups.count
-        activeGroupID = groups[prevIndex].id
+        let prevIndex = (currentIndex - 1 + nav.count) % nav.count
+        activeGroupID = nav[prevIndex].id
     }
 }

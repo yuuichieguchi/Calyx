@@ -45,7 +45,7 @@ Claude Code, Codex, OpenCode, Hermes, Grok, pi, MomongaCode 0.5.0 or later, and 
 - **Usage Tracking** -- Claude Code token usage by model, session, project, and day ([details](https://help.getcalyx.app/usage/usage-tracking/))
 - **Persistent Sessions** -- terminals that survive quitting Calyx, including sessions on SSH hosts ([details](https://help.getcalyx.app/usage/sessions/))
 - **Browser Tabs** -- web pages beside your terminals, scriptable from the bundled `calyx browser` CLI ([details](https://help.getcalyx.app/usage/browser/))
-- **Terminal workspace** -- libghostty with Metal rendering, tab groups, split panes, a command palette, a Quick Terminal, and a Liquid Glass appearance ([details](https://help.getcalyx.app/usage/tabs-and-splits/))
+- **Terminal workspace** -- libghostty with Metal rendering, nested tab groups with collapsed unread badges, split panes, a command palette, a Quick Terminal, and a Liquid Glass appearance ([details](https://help.getcalyx.app/usage/tabs-and-splits/))
 
 Keyboard shortcuts and known limitations are on the help site: [Keyboard shortcuts](https://help.getcalyx.app/reference/shortcuts/) · [Known limitations](https://help.getcalyx.app/reference/known-limitations/)
 

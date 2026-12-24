@@ -31,8 +31,8 @@ private final class AgentStatusFakeCockpitAccess: CockpitAppAccessing {
     func sendCommand(surfaceID: UUID, command: String, doubleReturn: Bool) throws {}
     func sendKeys(surfaceID: UUID, text: String) throws {}
     func splitPane(surfaceID: UUID, direction: SplitDirection) throws -> UUID { throw CockpitAccessError.appUnavailable }
-    func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab { throw CockpitAccessError.appUnavailable }
-    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+    func createTab(groupName: String?, parentGroupName: String?, cwd: String?) throws -> CockpitNewTab { throw CockpitAccessError.appUnavailable }
+    func moveTab(target: CockpitTabTarget, groupName: String, parentGroupName: String?, createIfMissing: Bool) throws -> CockpitMovedTab {
         throw CockpitAccessError.appUnavailable
     }
     func availablePaletteCommands() -> [CockpitPaletteCommand] { [] }

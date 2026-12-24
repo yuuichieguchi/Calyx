@@ -40,6 +40,7 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
     var moveTabResult: Result<CockpitMovedTab, Error> = .failure(CockpitAccessError.appUnavailable)
     private(set) var recordedMoveTabTarget: CockpitTabTarget?
     private(set) var recordedMoveTabGroupName: String?
+    private(set) var recordedMoveTabParentGroupName: String?
     private(set) var recordedMoveTabCreateIfMissing: Bool?
 
     func listPanes() -> [CockpitPaneInfo] { panes }
@@ -54,13 +55,14 @@ private final class FakeCockpitAccess: CockpitAppAccessing {
         throw CockpitAccessError.appUnavailable
     }
 
-    func createTab(groupName: String?, cwd: String?) throws -> CockpitNewTab {
+    func createTab(groupName: String?, parentGroupName: String?, cwd: String?) throws -> CockpitNewTab {
         throw CockpitAccessError.appUnavailable
     }
 
-    func moveTab(target: CockpitTabTarget, groupName: String, createIfMissing: Bool) throws -> CockpitMovedTab {
+    func moveTab(target: CockpitTabTarget, groupName: String, parentGroupName: String?, createIfMissing: Bool) throws -> CockpitMovedTab {
         recordedMoveTabTarget = target
         recordedMoveTabGroupName = groupName
+        recordedMoveTabParentGroupName = parentGroupName
         recordedMoveTabCreateIfMissing = createIfMissing
         return try moveTabResult.get()
     }
@@ -236,6 +238,7 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         XCTAssertFalse(isError, "tab_move must succeed; got: \(text)")
         XCTAssertEqual(access.recordedMoveTabTarget, .surfaceID(callerSurfaceID))
         XCTAssertEqual(access.recordedMoveTabGroupName, "Job 1")
+        XCTAssertNil(access.recordedMoveTabParentGroupName)
         XCTAssertEqual(access.recordedMoveTabCreateIfMissing, false)
 
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
@@ -244,6 +247,47 @@ final class CalyxMCPServerCockpitToolsTests: XCTestCase {
         XCTAssertEqual(json["group_name"] as? String, "Job 1")
         XCTAssertEqual(json["moved"] as? Bool, true)
         XCTAssertEqual(json["created_group"] as? Bool, false)
+        XCTAssertNil(json["parent_group"])
+        XCTAssertNil(json["from_parent_group"])
+    }
+
+    func test_toolsCall_tabMove_withParentGroup_forwardsAndReturnsParentGroup() async throws {
+        let access = FakeCockpitAccess()
+        let tabID = UUID()
+        access.moveTabResult = .success(CockpitMovedTab(
+            tabID: tabID,
+            fromGroupName: "Default",
+            groupName: "Agents",
+            parentGroupName: "Auto Order Entry",
+            moved: true,
+            createdGroup: true
+        ))
+        server.cockpitAccess = access
+
+        let body = makeToolCallRequest(toolName: "tab_move", arguments: [
+            "tab_id": tabID.uuidString,
+            "group_name": "Agents",
+            "parent_group": "Auto Order Entry",
+            "create_if_missing": true,
+        ])
+        let req = HTTPRequest(
+            method: "POST",
+            path: "/mcp",
+            headers: [
+                "Authorization": "Bearer \(testToken)",
+                "Content-Type": "application/json",
+            ],
+            body: body
+        )
+        let resp = await server.route(request: req)
+
+        XCTAssertEqual(resp.statusCode, 200)
+        let (text, isError) = try toolCallText(resp.body)
+        XCTAssertFalse(isError, "tab_move must succeed; got: \(text)")
+        XCTAssertEqual(access.recordedMoveTabParentGroupName, "Auto Order Entry")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(json["parent_group"] as? String, "Auto Order Entry")
+        XCTAssertEqual(json["group_name"] as? String, "Agents")
     }
 
     // MARK: - Unknown tool fallthrough

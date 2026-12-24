@@ -27,6 +27,7 @@ enum AccessibilityID {
         static func tab(_ id: UUID) -> String { "calyx.sidebar.tab.\(id.uuidString)" }
         static func groupNameTextField(_ id: UUID) -> String { "calyx.sidebar.groupNameTextField.\(id.uuidString)" }
         static func groupCollapseButton(_ id: UUID) -> String { "calyx.sidebar.groupCollapseButton.\(id.uuidString)" }
+        static func groupUnreadBadge(_ id: UUID) -> String { "calyx.sidebar.groupUnreadBadge.\(id.uuidString)" }
         static func tabCloseButton(_ id: UUID) -> String { "calyx.sidebar.tab.\(id.uuidString).closeButton" }
         static func groupCloseAllButton(_ id: UUID) -> String { "calyx.sidebar.group.\(id.uuidString).closeAllButton" }
         static func tabNameTextField(_ id: UUID) -> String { "calyx.sidebar.tabNameTextField.\(id.uuidString)" }
@@ -47,6 +48,7 @@ enum AccessibilityID {
         static let close = "calyx.groupMenu.close"
         static let closeOthers = "calyx.groupMenu.closeOthers"
         static let closeBelow = "calyx.groupMenu.closeBelow"
+        static let newSubgroup = "calyx.groupMenu.newSubgroup"
         static let rename = "calyx.groupMenu.rename"
         static let color = "calyx.groupMenu.color"
         static func color(_ color: TabGroupColor) -> String { "calyx.groupMenu.color.\(color.rawValue)" }
