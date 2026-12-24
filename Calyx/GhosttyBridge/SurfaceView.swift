@@ -5,6 +5,7 @@
 // Implements full keyboard, mouse, and IME input handling.
 
 @preconcurrency import AppKit
+import Carbon
 import GhosttyKit
 @preconcurrency import QuartzCore
 import os
@@ -100,6 +101,28 @@ class SurfaceView: NSView {
     /// anything unhealthy). Set by `CalyxWindowController
     /// .processRendererHealth(surfaceView:healthy:)`.
     var isRendererHealthy: Bool = true
+
+    /// Returns the active macOS keyboard input source ID via Carbon TIS.
+    static func systemKeyboardInputSourceID() -> String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
+            return nil
+        }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    #if DEBUG
+    var _inputSourceIDProviderForTesting: (() -> String?)?
+    #endif
+
+    private func currentKeyboardInputSourceID() -> String? {
+        #if DEBUG
+        if let provider = _inputSourceIDProviderForTesting {
+            return provider()
+        }
+        #endif
+        return Self.systemKeyboardInputSourceID()
+    }
 
     /// Accumulator for text generated during a keyDown event.
     /// Non-nil when we are inside a keyDown handler.
@@ -496,29 +519,116 @@ class SurfaceView: NSView {
 
         let markedTextBefore = markedText.length > 0
 
+        // Record the active input source before interpretKeyEvents so keys
+        // consumed by an IME solely to switch input mode (e.g. macSKK l, q,
+        // Ctrl-J) do not leak into the terminal.
+        let keyboardIDBefore: String? = markedTextBefore ? nil : currentKeyboardInputSourceID()
+
         // Reset performKeyEquivalent tracking.
         self.lastPerformKeyEvent = nil
 
         // Interpret the key events through the input system (IME, dead keys, etc.).
         interpretKeyEvents([translationEvent])
 
+        // If the keyboard input source changed during interpretKeyEvents, an
+        // input method consumed this key to switch modes; do not forward it.
+        if !markedTextBefore && keyboardIDBefore != currentKeyboardInputSourceID() {
+            return
+        }
+
         // Sync preedit state.
         syncPreedit(clearIfNeeded: markedTextBefore)
+
+        let composing = markedText.length > 0 || markedTextBefore
+
+        if markedTextBefore,
+           let list = keyTextAccumulator,
+           !list.isEmpty {
+            for text in list {
+                if Self.shouldSuppressComposingControlInput(text, composing: composing) {
+                    continue
+                }
+                _ = committedTextAction(action, text: text)
+            }
+
+            if shouldReplayCommittedPreeditKey(translationEvent) {
+                _ = keyAction(
+                    action,
+                    event: event,
+                    translationEvent: translationEvent,
+                    composing: false
+                )
+            }
+            return
+        }
 
         if let list = keyTextAccumulator, !list.isEmpty {
             // We have composed text from the IME.
             for text in list {
+                if Self.shouldSuppressComposingControlInput(text, composing: composing) {
+                    continue
+                }
                 _ = keyAction(action, event: event, translationEvent: translationEvent, text: text)
             }
         } else {
+            if Self.shouldSuppressComposingControlInput(event.characters, composing: composing) {
+                return
+            }
             // Normal key event.
             _ = keyAction(
                 action,
                 event: event,
                 translationEvent: translationEvent,
                 text: EventTranslator.ghosttyCharacters(from: translationEvent),
-                composing: markedText.length > 0 || markedTextBefore
+                composing: composing
             )
+        }
+    }
+
+    /// True when `text` is a single C0 control character (U+0000-U+001F)
+    /// arriving while the IME is composing. Such input belongs to the IME
+    /// and must not be forwarded to the terminal.
+    static func shouldSuppressComposingControlInput(_ text: String?, composing: Bool) -> Bool {
+        guard composing, let text else { return false }
+        let scalars = text.unicodeScalars
+        guard let scalar = scalars.first,
+              scalars.index(after: scalars.startIndex) == scalars.endIndex else {
+            return false
+        }
+        return scalar.value < 0x20
+    }
+
+    private func shouldReplayCommittedPreeditKey(_ event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_DownArrow, kVK_RightArrow, kVK_UpArrow:
+            return true
+        case kVK_LeftArrow:
+            // Don't replay plain left-arrow because AppKit already leaves
+            // the caret in place after Korean IMEs commit preedit text.
+            return !event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command])
+        default:
+            return false
+        }
+    }
+
+    private func committedTextAction(
+        _ action: ghostty_input_action_e,
+        text: String
+    ) -> Bool {
+        guard let surfaceController, surfaceController.surface != nil else { return false }
+
+        var keyEvent = ghostty_input_key_s()
+        keyEvent.action = action
+        keyEvent.keycode = 0
+        keyEvent.text = nil
+        keyEvent.composing = false
+        keyEvent.mods = GHOSTTY_MODS_NONE
+        keyEvent.consumed_mods = GHOSTTY_MODS_NONE
+        keyEvent.unshifted_codepoint = 0
+
+        return text.withCString { ptr in
+            keyEvent.text = ptr
+            return surfaceController.sendKey(keyEvent)
         }
     }
 
@@ -1226,7 +1336,7 @@ extension SurfaceView: @preconcurrency NSTextInputClient {
     }
 
     func insertText(_ string: Any, replacementRange: NSRange) {
-        guard NSApp.currentEvent != nil else { return }
+        guard keyTextAccumulator != nil || NSApp.currentEvent != nil else { return }
         guard let surfaceController else { return }
 
         var chars = ""
