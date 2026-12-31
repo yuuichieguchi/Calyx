@@ -851,7 +851,8 @@ final class CalyxMCPServer {
         }
 
         guard kind == AgentEntry.claudeCodeKind || kind == AgentEntry.codexKind
-            || kind == AgentEntry.grokKind || kind == AgentEntry.piKind || kind == AgentEntry.momongaKind else {
+            || kind == AgentEntry.grokKind || kind == AgentEntry.piKind || kind == AgentEntry.momongaKind
+            || kind == AgentEntry.ompKind || kind == AgentEntry.codeBuddyKind || kind == AgentEntry.dshKind else {
             return .status(200)
         }
 

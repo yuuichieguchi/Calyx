@@ -24,6 +24,31 @@ struct IPCConfigResult: Sendable {
     let hermes: ConfigStatus
     let grok: ConfigStatus
     let momonga: ConfigStatus
+    let omp: ConfigStatus
+    let codeBuddy: ConfigStatus
+    let dsh: ConfigStatus
+
+    init(
+        claudeCode: ConfigStatus,
+        codex: ConfigStatus,
+        openCode: ConfigStatus,
+        hermes: ConfigStatus,
+        grok: ConfigStatus,
+        momonga: ConfigStatus,
+        omp: ConfigStatus = .skipped(reason: "not installed"),
+        codeBuddy: ConfigStatus = .skipped(reason: "not installed"),
+        dsh: ConfigStatus = .skipped(reason: "not installed")
+    ) {
+        self.claudeCode = claudeCode
+        self.codex = codex
+        self.openCode = openCode
+        self.hermes = hermes
+        self.grok = grok
+        self.momonga = momonga
+        self.omp = omp
+        self.codeBuddy = codeBuddy
+        self.dsh = dsh
+    }
 
     /// Every axis paired with the label rendered for it, in print order.
     /// `anySucceeded` and `issueMessages` both derive from this, and so
@@ -38,6 +63,9 @@ struct IPCConfigResult: Sendable {
             ("Hermes config", hermes),
             ("Grok config", grok),
             ("MomongaCode config", momonga),
+            ("Oh My Pi config", omp),
+            ("CodeBuddy Code config", codeBuddy),
+            ("DeepSeek Harness config", dsh),
         ]
     }
 
@@ -101,18 +129,24 @@ struct IPCConfigManager: Sendable {
         let hermes = enableHermes(port: port, token: token)
         let grok = enableGrok(port: port, token: token, bearerTokenFilePath: bearerFilePath)
         let momonga = enableMomonga(port: port, token: token, headersHelper: helperInstall)
+        let omp = enableOmp(port: port, token: token, headersHelperPath: helperPath)
+        let codeBuddy = enableCodeBuddy(port: port, token: token)
+        let dsh = enableDsh(port: port, token: token)
         return IPCConfigResult(
             claudeCode: claudeCode,
             codex: codex,
             openCode: openCode,
             hermes: hermes,
             grok: grok,
-            momonga: momonga
+            momonga: momonga,
+            omp: omp,
+            codeBuddy: codeBuddy,
+            dsh: dsh
         )
     }
 
-    /// Disables IPC MCP server config in Claude Code, Codex, OpenCode, Hermes, Grok, and MomongaCode config files.
-    /// Does not check directory existence — the individual managers handle missing files as no-ops.
+    /// Disables IPC MCP server config in all supported agent CLI config files.
+    /// Does not check directory existence: the individual managers handle missing files as no-ops.
     static func disableIPC() -> IPCConfigResult {
         let claudeCode = disableClaudeCode()
         let codex = disableCodex()
@@ -120,6 +154,9 @@ struct IPCConfigManager: Sendable {
         let hermes = disableHermes()
         let grok = disableGrok()
         let momonga = disableMomonga()
+        let omp = disableOmp()
+        let codeBuddy = disableCodeBuddy()
+        let dsh = disableDsh()
         // Last: the configs that referenced the helper are gone by now.
         MCPHeadersHelperScript.remove(fromDirectory: AgentHookScript.defaultInstallDirectory)
         return IPCConfigResult(
@@ -128,19 +165,35 @@ struct IPCConfigManager: Sendable {
             openCode: openCode,
             hermes: hermes,
             grok: grok,
-            momonga: momonga
+            momonga: momonga,
+            omp: omp,
+            codeBuddy: codeBuddy,
+            dsh: dsh
         )
     }
 
     /// Returns whether IPC is currently enabled in each tool's config.
-    static func isIPCEnabled() -> (claudeCode: Bool, codex: Bool, openCode: Bool, hermes: Bool, grok: Bool, momonga: Bool) {
+    static func isIPCEnabled() -> (
+        claudeCode: Bool,
+        codex: Bool,
+        openCode: Bool,
+        hermes: Bool,
+        grok: Bool,
+        momonga: Bool,
+        omp: Bool,
+        codeBuddy: Bool,
+        dsh: Bool
+    ) {
         (
             claudeCode: ClaudeConfigManager.isIPCEnabled(),
             codex: CodexConfigManager.isIPCEnabled(),
             openCode: OpenCodeConfigManager.isIPCEnabled(),
             hermes: HermesConfigManager.isIPCEnabled(),
             grok: GrokConfigManager.isIPCEnabled(),
-            momonga: MomongaConfigManager.isIPCEnabled()
+            momonga: MomongaConfigManager.isIPCEnabled(),
+            omp: OmpConfigManager.isIPCEnabled(),
+            codeBuddy: CodeBuddyConfigManager.isIPCEnabled(),
+            dsh: DshConfigManager.isIPCEnabled()
         )
     }
 
@@ -276,6 +329,75 @@ struct IPCConfigManager: Sendable {
     private static func disableMomonga() -> ConfigStatus {
         do {
             try MomongaConfigManager.disableIPC()
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    // MARK: - Private: Oh My Pi (omp)
+
+    private static func enableOmp(port: Int, token: String, headersHelperPath: String?) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.ompConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        do {
+            try OmpConfigManager.enableIPC(port: port, token: token, headersHelperPath: headersHelperPath)
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private static func disableOmp() -> ConfigStatus {
+        do {
+            try OmpConfigManager.disableIPC()
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    // MARK: - Private: CodeBuddy Code
+
+    private static func enableCodeBuddy(port: Int, token: String) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.codeBuddyConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        do {
+            try CodeBuddyConfigManager.enableIPC(port: port, token: token)
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private static func disableCodeBuddy() -> ConfigStatus {
+        do {
+            try CodeBuddyConfigManager.disableIPC()
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    // MARK: - Private: DeepSeek Harness (dsh)
+
+    private static func enableDsh(port: Int, token: String) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.dshConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        do {
+            try DshConfigManager.enableIPC(port: port, token: token)
+            return .success
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private static func disableDsh() -> ConfigStatus {
+        do {
+            try DshConfigManager.disableIPC()
             return .success
         } catch {
             return .failed(error)

@@ -23,9 +23,22 @@ func configResult(
     openCode: ConfigStatus = .skipped(reason: "not installed"),
     hermes: ConfigStatus = .skipped(reason: "not installed"),
     grok: ConfigStatus = .skipped(reason: "not installed"),
-    momonga: ConfigStatus = .skipped(reason: "not installed")
+    momonga: ConfigStatus = .skipped(reason: "not installed"),
+    omp: ConfigStatus = .skipped(reason: "not installed"),
+    codeBuddy: ConfigStatus = .skipped(reason: "not installed"),
+    dsh: ConfigStatus = .skipped(reason: "not installed")
 ) -> IPCConfigResult {
-    IPCConfigResult(claudeCode: claudeCode, codex: codex, openCode: openCode, hermes: hermes, grok: grok, momonga: momonga)
+    IPCConfigResult(
+        claudeCode: claudeCode,
+        codex: codex,
+        openCode: openCode,
+        hermes: hermes,
+        grok: grok,
+        momonga: momonga,
+        omp: omp,
+        codeBuddy: codeBuddy,
+        dsh: dsh
+    )
 }
 
 /// Builds an AgentHooksResult with every axis skipped by default,
@@ -37,10 +50,21 @@ func hooksResult(
     grok: ConfigStatus = .skipped(reason: "not installed"),
     pi: ConfigStatus = .skipped(reason: "not installed"),
     momonga: ConfigStatus = .skipped(reason: "not installed"),
-    antigravity: ConfigStatus = .skipped(reason: "not installed")
+    antigravity: ConfigStatus = .skipped(reason: "not installed"),
+    omp: ConfigStatus = .skipped(reason: "not installed"),
+    codeBuddy: ConfigStatus = .skipped(reason: "not installed"),
+    dsh: ConfigStatus = .skipped(reason: "not installed")
 ) -> AgentHooksResult {
     AgentHooksResult(
-        claudeCode: claudeCode, codex: codex, openCode: openCode, grok: grok, pi: pi, momonga: momonga,
-        antigravity: antigravity
+        claudeCode: claudeCode,
+        codex: codex,
+        openCode: openCode,
+        grok: grok,
+        pi: pi,
+        momonga: momonga,
+        antigravity: antigravity,
+        omp: omp,
+        codeBuddy: codeBuddy,
+        dsh: dsh
     )
 }

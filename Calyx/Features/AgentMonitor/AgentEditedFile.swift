@@ -32,8 +32,12 @@ import Foundation
 enum AgentEditedFileExtractor {
 
     private static let filePathToolNames: Set<String> = ["Write", "Edit", "MultiEdit"]
+    /// Oh My Pi (`path`) and DeepSeek Harness (`file_path`) lowercase file-writing tools.
+    private static let lowercaseWriteToolNames: Set<String> = ["write", "edit"]
     /// Google Antigravity's file-writing tools, keyed by `Path`.
     private static let antigravityWriteToolNames: Set<String> = ["write_file", "edit_file"]
+    private static let strReplaceEditorToolName = "str_replace_editor"
+    private static let astEditToolName = "ast_edit"
     private static let notebookToolName = "NotebookEdit"
     private static let applyPatchToolName = "apply_patch"
 
@@ -48,8 +52,24 @@ enum AgentEditedFileExtractor {
         if filePathToolNames.contains(toolName) {
             return nonEmptyString(toolInput["file_path"]).map { [$0] } ?? []
         }
+        if lowercaseWriteToolNames.contains(toolName) {
+            return (nonEmptyString(toolInput["file_path"]) ?? nonEmptyString(toolInput["path"])).map { [$0] } ?? []
+        }
         if antigravityWriteToolNames.contains(toolName) {
             return (nonEmptyString(toolInput["Path"]) ?? nonEmptyString(toolInput["file_path"])).map { [$0] } ?? []
+        }
+        if toolName == strReplaceEditorToolName {
+            if (toolInput["command"] as? String) == "view" {
+                return []
+            }
+            return (nonEmptyString(toolInput["path"]) ?? nonEmptyString(toolInput["file_path"])).map { [$0] } ?? []
+        }
+        if toolName == astEditToolName {
+            if (toolInput["dry_run"] as? Bool) == true {
+                return []
+            }
+            guard let rawPaths = toolInput["paths"] as? [Any] else { return [] }
+            return rawPaths.compactMap { nonEmptyString($0) }
         }
         if toolName == notebookToolName {
             return nonEmptyString(toolInput["notebook_path"]).map { [$0] } ?? []

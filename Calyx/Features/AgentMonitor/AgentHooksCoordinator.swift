@@ -34,6 +34,33 @@ struct AgentHooksResult: Sendable {
     /// here (`IPCConfigResult`), so like pi it reaches the Agents sidebar
     /// through this axis alone.
     let antigravity: ConfigStatus
+    let omp: ConfigStatus
+    let codeBuddy: ConfigStatus
+    let dsh: ConfigStatus
+
+    init(
+        claudeCode: ConfigStatus,
+        codex: ConfigStatus,
+        openCode: ConfigStatus,
+        grok: ConfigStatus,
+        pi: ConfigStatus,
+        momonga: ConfigStatus,
+        antigravity: ConfigStatus,
+        omp: ConfigStatus = .skipped(reason: "not installed"),
+        codeBuddy: ConfigStatus = .skipped(reason: "not installed"),
+        dsh: ConfigStatus = .skipped(reason: "not installed")
+    ) {
+        self.claudeCode = claudeCode
+        self.codex = codex
+        self.openCode = openCode
+        self.grok = grok
+        self.pi = pi
+        self.momonga = momonga
+        self.antigravity = antigravity
+        self.omp = omp
+        self.codeBuddy = codeBuddy
+        self.dsh = dsh
+    }
 
     /// Every axis paired with the label rendered for it, in print order.
     /// `anySucceeded` and `issueMessages` both derive from this, and so
@@ -49,6 +76,9 @@ struct AgentHooksResult: Sendable {
             ("pi extension", pi),
             ("MomongaCode hooks", momonga),
             ("Antigravity hooks", antigravity),
+            ("Oh My Pi extension", omp),
+            ("CodeBuddy Code hooks", codeBuddy),
+            ("DeepSeek Harness plugin", dsh),
         ]
     }
 
@@ -115,7 +145,10 @@ struct AgentHooksCoordinator: Sendable {
                 grok: scriptFailureStatus(error, directory: AgentToolPaths.grokConfigDirectory),
                 pi: installPi(),
                 momonga: scriptFailureStatus(error, directory: AgentToolPaths.momongaConfigDirectory),
-                antigravity: scriptFailureStatus(error, directory: AgentToolPaths.antigravityConfigDirectory)
+                antigravity: scriptFailureStatus(error, directory: AgentToolPaths.antigravityConfigDirectory),
+                omp: installOmp(),
+                codeBuddy: scriptFailureStatus(error, directory: AgentToolPaths.codeBuddyConfigDirectory),
+                dsh: installDsh()
             )
         }
 
@@ -126,7 +159,10 @@ struct AgentHooksCoordinator: Sendable {
             grok: installGrok(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
             pi: installPi(),
             momonga: installMomonga(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
-            antigravity: installAntigravity(scriptPath: scriptPath)
+            antigravity: installAntigravity(scriptPath: scriptPath),
+            omp: installOmp(),
+            codeBuddy: installCodeBuddy(scriptPath: scriptPath, approvalScriptPath: approvalScriptPath),
+            dsh: installDsh()
         )
     }
 
@@ -142,7 +178,10 @@ struct AgentHooksCoordinator: Sendable {
             grok: removeGrok(),
             pi: removePi(),
             momonga: removeMomonga(),
-            antigravity: removeAntigravity()
+            antigravity: removeAntigravity(),
+            omp: removeOmp(),
+            codeBuddy: removeCodeBuddy(),
+            dsh: removeDsh()
         )
     }
 
@@ -175,13 +214,16 @@ struct AgentHooksCoordinator: Sendable {
         let piInstalled = PiExtensionManager.isInstalled()
         let momongaInstalled = MomongaHooksConfigManager.areHooksInstalled()
         let antigravityInstalled = AntigravityHooksConfigManager.areHooksInstalled()
+        let ompInstalled = OmpExtensionManager.isInstalled()
+        let codeBuddyInstalled = CodeBuddyHooksConfigManager.areHooksInstalled()
+        let dshInstalled = DshPluginManager.isInstalled()
 
         guard claudeInstalled || codexInstalled || openCodeInstalled || grokInstalled || piInstalled
-            || momongaInstalled || antigravityInstalled else {
+            || momongaInstalled || antigravityInstalled || ompInstalled || codeBuddyInstalled || dshInstalled else {
             let skipped = ConfigStatus.skipped(reason: "not installed")
             return AgentHooksResult(
                 claudeCode: skipped, codex: skipped, openCode: skipped, grok: skipped, pi: skipped, momonga: skipped,
-                antigravity: skipped
+                antigravity: skipped, omp: skipped, codeBuddy: skipped, dsh: skipped
             )
         }
 
@@ -198,7 +240,10 @@ struct AgentHooksCoordinator: Sendable {
                 grok: resyncScriptFailureStatus(error, alreadyInstalled: grokInstalled),
                 pi: resyncPi(alreadyInstalled: piInstalled),
                 momonga: resyncScriptFailureStatus(error, alreadyInstalled: momongaInstalled),
-                antigravity: resyncScriptFailureStatus(error, alreadyInstalled: antigravityInstalled)
+                antigravity: resyncScriptFailureStatus(error, alreadyInstalled: antigravityInstalled),
+                omp: resyncOmp(alreadyInstalled: ompInstalled),
+                codeBuddy: resyncScriptFailureStatus(error, alreadyInstalled: codeBuddyInstalled),
+                dsh: resyncDsh(alreadyInstalled: dshInstalled)
             )
         }
 
@@ -217,7 +262,12 @@ struct AgentHooksCoordinator: Sendable {
             momonga: resyncMomonga(
                 alreadyInstalled: momongaInstalled, scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
             ),
-            antigravity: resyncAntigravity(alreadyInstalled: antigravityInstalled, scriptPath: scriptPath)
+            antigravity: resyncAntigravity(alreadyInstalled: antigravityInstalled, scriptPath: scriptPath),
+            omp: resyncOmp(alreadyInstalled: ompInstalled),
+            codeBuddy: resyncCodeBuddy(
+                alreadyInstalled: codeBuddyInstalled, scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
+            ),
+            dsh: resyncDsh(alreadyInstalled: dshInstalled)
         )
     }
 
@@ -497,6 +547,99 @@ struct AgentHooksCoordinator: Sendable {
         }
         return captureStatus {
             try AntigravityHooksConfigManager.installHooks(scriptPath: scriptPath)
+        }
+    }
+
+    // MARK: - Private: Oh My Pi (omp)
+
+    private static func installOmp() -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.ompConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            _ = try OmpExtensionManager.install()
+        }
+    }
+
+    private static func removeOmp() -> ConfigStatus {
+        guard OmpExtensionManager.isInstalled() else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try OmpExtensionManager.remove()
+        }
+    }
+
+    private static func resyncOmp(alreadyInstalled: Bool) -> ConfigStatus {
+        guard alreadyInstalled else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            _ = try OmpExtensionManager.install()
+        }
+    }
+
+    // MARK: - Private: CodeBuddy Code
+
+    private static func installCodeBuddy(scriptPath: String, approvalScriptPath: String) -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.codeBuddyConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try CodeBuddyHooksConfigManager.installHooks(
+                scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
+            )
+        }
+    }
+
+    private static func removeCodeBuddy() -> ConfigStatus {
+        guard CodeBuddyHooksConfigManager.areHooksInstalled() else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try CodeBuddyHooksConfigManager.removeHooks()
+        }
+    }
+
+    private static func resyncCodeBuddy(
+        alreadyInstalled: Bool, scriptPath: String, approvalScriptPath: String
+    ) -> ConfigStatus {
+        guard alreadyInstalled else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try CodeBuddyHooksConfigManager.installHooks(
+                scriptPath: scriptPath, approvalScriptPath: approvalScriptPath
+            )
+        }
+    }
+
+    // MARK: - Private: DeepSeek Harness (dsh)
+
+    private static func installDsh() -> ConfigStatus {
+        guard ConfigFileUtils.directoryExists(at: AgentToolPaths.dshConfigDirectory) else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try DshPluginManager.install()
+        }
+    }
+
+    private static func removeDsh() -> ConfigStatus {
+        guard DshPluginManager.isInstalled() else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try DshPluginManager.remove()
+        }
+    }
+
+    private static func resyncDsh(alreadyInstalled: Bool) -> ConfigStatus {
+        guard alreadyInstalled else {
+            return .skipped(reason: "not installed")
+        }
+        return captureStatus {
+            try DshPluginManager.install()
         }
     }
 

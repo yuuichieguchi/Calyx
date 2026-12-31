@@ -50,6 +50,10 @@ enum SessionResumePlanner {
             return "momonga --resume \(agentSessionID)"
         case AgentEntry.antigravityKind:
             return "agy --resume \(agentSessionID)"
+        case AgentEntry.ompKind:
+            return "omp --resume \(agentSessionID)"
+        case AgentEntry.codeBuddyKind:
+            return "codebuddy --resume \(agentSessionID)"
         default:
             // Other agent kinds (e.g. Codex) have no known resume
             // invocation yet — future work, not this phase.

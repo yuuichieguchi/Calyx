@@ -220,14 +220,15 @@ class SettingsWindowController: NSWindowController {
             return SectionHeading(
                 title: "Command Approval",
                 subtitle: "Applies to agent-initiated pane commands (run, send keys, palette) and to CLI agents' "
-                    + "(Claude Code, Codex, Grok, pi, MomongaCode) tool-call approval requests. Off = ask every time."
+                    + "(Claude Code, Codex, Grok, pi, MomongaCode, Oh My Pi, CodeBuddy Code, DeepSeek Harness) "
+                    + "tool-call approval requests. Off = ask every time."
             )
         case .commandTracking:
             return SectionHeading(title: "Command Tracking", subtitle: "Changes apply to new terminals only.")
         case .agentHookApproval:
             return SectionHeading(
                 title: "Agent Hook Approval",
-                subtitle: "Routes Claude Code, Codex and MomongaCode permission prompts, all always-approve Grok tool calls, and every pi tool call to the Calyx approval banner. Off = agents decide alone, and pi, which has no prompt of its own, just runs the call."
+                subtitle: "Routes Claude Code, Codex, MomongaCode, CodeBuddy Code, Oh My Pi and DeepSeek Harness permission prompts, all always-approve Grok and Oh My Pi yolo tool calls, and every pi tool call to the Calyx approval banner. Off = agents decide alone, and pi, which has no prompt of its own, just runs the call."
             )
         case .usageTracking:
             return SectionHeading(

@@ -91,9 +91,25 @@ final class SessionResumePlannerTests: XCTestCase {
         XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: AgentEntry.antigravityKind, agentSessionID: ""))
     }
 
+    func test_resumeCommand_omp_buildsExpectedShape() {
+        XCTAssertEqual(
+            SessionResumePlanner.resumeCommand(agentKind: AgentEntry.ompKind, agentSessionID: "abc-123"),
+            "omp --resume abc-123"
+        )
+        XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: AgentEntry.ompKind, agentSessionID: ""))
+    }
+
+    func test_resumeCommand_codeBuddy_buildsExpectedShape() {
+        XCTAssertEqual(
+            SessionResumePlanner.resumeCommand(agentKind: AgentEntry.codeBuddyKind, agentSessionID: "abc-123"),
+            "codebuddy --resume abc-123"
+        )
+        XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: AgentEntry.codeBuddyKind, agentSessionID: ""))
+    }
+
     func test_resumeCommand_remainingKinds_stillHaveNoResumeCommand() {
         for kind in [AgentEntry.codexKind, AgentEntry.openCodeKind, AgentEntry.hermesKind, AgentEntry.piKind,
-                     "Momonga", "momonga-code", "MomongaCode"] {
+                     AgentEntry.dshKind, "Momonga", "momonga-code", "MomongaCode"] {
             XCTAssertNil(SessionResumePlanner.resumeCommand(agentKind: kind, agentSessionID: "abc-123"), kind)
         }
     }

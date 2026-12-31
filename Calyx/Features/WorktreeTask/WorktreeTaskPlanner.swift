@@ -42,7 +42,7 @@ enum WorktreeTaskPlanner {
             return WorktreeTaskLaunchPlan(argv: head)
         }
         switch agent {
-        case .claudeCode, .codex, .grok:
+        case .claudeCode, .codex, .grok, .omp, .codeBuddy:
             let separator = (!arguments.isEmpty || trimmed.hasPrefix("-")) ? ["--"] : []
             return WorktreeTaskLaunchPlan(argv: head + separator + [trimmed])
         case .pi:

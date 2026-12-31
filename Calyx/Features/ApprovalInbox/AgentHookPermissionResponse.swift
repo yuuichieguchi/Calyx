@@ -133,7 +133,10 @@ enum AgentHookPermissionResponse {
     /// Calyx can decide a dismissed request only for a CLI that keeps its
     /// own prompt to hand it back to.
     static func cliKeepsOwnPrompt(kind: String) -> Bool {
-        kind == AgentEntry.claudeCodeKind || kind == AgentEntry.codexKind || kind == AgentEntry.momongaKind
+        kind == AgentEntry.claudeCodeKind
+            || kind == AgentEntry.codexKind
+            || kind == AgentEntry.momongaKind
+            || kind == AgentEntry.codeBuddyKind
     }
 
     /// claude-code's own `.denied(.userRejected)` message -- VERBATIM
@@ -183,15 +186,14 @@ enum AgentHookPermissionResponse {
 
     /// Builds the JSON body for a CLI agent's approval-gate hook stdout,
     /// dispatching on `kind` alone to the one function that knows that
-    /// kind's own vocabulary. `nil` for any `kind` other than
-    /// `claude-code`/`codex`/`grok`/`pi`/`momonga` -- see this file's own header.
+    /// kind's own vocabulary. `nil` for any unrecognized `kind`.
     static func body(kind: String, decision: ApprovalDecision) -> Data? {
         switch kind {
         case AgentEntry.claudeCodeKind:
             return claudeCodeBody(for: decision)
-        case AgentEntry.codexKind, AgentEntry.momongaKind:
+        case AgentEntry.codexKind, AgentEntry.momongaKind, AgentEntry.codeBuddyKind:
             return codexBody(for: decision)
-        case AgentEntry.grokKind, AgentEntry.piKind:
+        case AgentEntry.grokKind, AgentEntry.piKind, AgentEntry.ompKind, AgentEntry.dshKind:
             return flatBody(for: decision, kind: kind)
         default:
             return nil
