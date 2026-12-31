@@ -96,6 +96,9 @@ extension AgentEntry {
         case Self.piKind: return "pi"
         case Self.momongaKind: return "MomongaCode"
         case Self.antigravityKind: return "Antigravity"
+        case Self.ompKind: return "Oh My Pi"
+        case Self.codeBuddyKind: return "CodeBuddy Code"
+        case Self.dshKind: return "DeepSeek Harness"
         default: return kind
         }
     }
@@ -128,6 +131,15 @@ extension AgentEntry {
     /// Google Antigravity's (`agy`) `kind`: `AntigravityHooksConfigManager`'s
     /// installed `command` argument resolves to this.
     static let antigravityKind = "antigravity"
+    /// Oh My Pi's (`omp`) `kind`: `OmpConfigManager` and
+    /// `OmpExtensionManager` send this in `X-Calyx-Agent-Kind`.
+    static let ompKind = "omp"
+    /// CodeBuddy Code's (`codebuddy`) `kind`: `CodeBuddyConfigManager`
+    /// and `CodeBuddyHooksConfigManager` resolve to this.
+    static let codeBuddyKind = "codebuddy"
+    /// DeepSeek Harness's (`dsh`) `kind`: `DshConfigManager` and
+    /// `DshPluginManager` send this in `X-Calyx-Agent-Kind`.
+    static let dshKind = "dsh"
 }
 
 // MARK: - AgentEvent

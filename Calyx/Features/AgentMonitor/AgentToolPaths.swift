@@ -162,4 +162,98 @@ enum AgentToolPaths {
     static var hermesConfigPath: String {
         hermesConfigPath(testRoot: CalyxPathRoot.testRoot)
     }
+
+    // MARK: - Oh My Pi (omp)
+
+    /// Oh My Pi's agent root: `~/.omp/agent`. Reaches down to `agent`
+    /// rather than stopping at `~/.omp`, matching `piConfigDirectory`.
+    static func ompConfigDirectory(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.omp/agent"
+    }
+
+    static var ompConfigDirectory: String {
+        ompConfigDirectory(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// Oh My Pi's global MCP client config: `~/.omp/agent/mcp.json`.
+    static func ompMCPConfigPath(testRoot: String?) -> String {
+        ompConfigDirectory(testRoot: testRoot) + "/mcp.json"
+    }
+
+    static var ompMCPConfigPath: String {
+        ompMCPConfigPath(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    // MARK: - CodeBuddy Code
+
+    /// CodeBuddy Code's config root: `~/.codebuddy`.
+    static func codeBuddyConfigDirectory(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.codebuddy"
+    }
+
+    static var codeBuddyConfigDirectory: String {
+        codeBuddyConfigDirectory(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// CodeBuddy Code's hook settings: `~/.codebuddy/settings.json`.
+    static func codeBuddySettingsPath(testRoot: String?) -> String {
+        codeBuddyConfigDirectory(testRoot: testRoot) + "/settings.json"
+    }
+
+    static var codeBuddySettingsPath: String {
+        codeBuddySettingsPath(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// CodeBuddy Code's user-scope MCP candidate paths, in the exact order
+    /// `PathUtils.getMcpCandidatePaths(McpScope.USER)` searches them:
+    /// `~/.codebuddy/.mcp.json`, `~/.codebuddy/mcp.json`, `~/.codebuddy.json`.
+    /// CodeBuddy stops at the first candidate that exists on disk, so Calyx
+    /// must resolve against this list rather than unconditionally creating
+    /// `.mcp.json` and shadowing an existing `mcp.json` or `.codebuddy.json`.
+    static func codeBuddyMCPCandidatePaths(testRoot: String?) -> [String] {
+        let configDir = codeBuddyConfigDirectory(testRoot: testRoot)
+        return [
+            configDir + "/.mcp.json",
+            configDir + "/mcp.json",
+            homeRoot(testRoot: testRoot) + "/.codebuddy.json",
+        ]
+    }
+
+    static var codeBuddyMCPCandidatePaths: [String] {
+        codeBuddyMCPCandidatePaths(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// Active user-scope MCP config path for CodeBuddy Code, matching
+    /// `PathUtils.resolveMcpFilePath(McpScope.USER)`: the first existing
+    /// candidate, or `~/.codebuddy/.mcp.json` when none exists yet.
+    static func codeBuddyMCPConfigPath(testRoot: String?) -> String {
+        let candidates = codeBuddyMCPCandidatePaths(testRoot: testRoot)
+        return candidates.first { FileManager.default.fileExists(atPath: $0) } ?? candidates[0]
+    }
+
+    static var codeBuddyMCPConfigPath: String {
+        codeBuddyMCPConfigPath(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    // MARK: - DeepSeek Harness (dsh)
+
+    /// DeepSeek Harness's home root: `~/.dsh`.
+    static func dshConfigDirectory(testRoot: String?) -> String {
+        homeRoot(testRoot: testRoot) + "/.dsh"
+    }
+
+    static var dshConfigDirectory: String {
+        dshConfigDirectory(testRoot: CalyxPathRoot.testRoot)
+    }
+
+    /// DeepSeek Harness's home-level patch file: `~/.dsh/cordis.patch.yml`,
+    /// applied across every profile (`web`, `headless`, `sdk`, `acp`, and
+    /// user profiles).
+    static func dshPatchPath(testRoot: String?) -> String {
+        dshConfigDirectory(testRoot: testRoot) + "/cordis.patch.yml"
+    }
+
+    static var dshPatchPath: String {
+        dshPatchPath(testRoot: CalyxPathRoot.testRoot)
+    }
 }

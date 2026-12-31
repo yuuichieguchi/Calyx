@@ -42,7 +42,9 @@ struct WorktreeTaskPlannerTests {
         #expect(WorktreeTaskAgentKind.grok.baseArgv == ["grok"])
         #expect(WorktreeTaskAgentKind.pi.baseArgv == ["pi"])
         #expect(WorktreeTaskAgentKind.momonga.baseArgv == ["momonga"])
-        #expect(WorktreeTaskAgentKind.allCases.count == 7)
+        #expect(WorktreeTaskAgentKind.omp.baseArgv == ["omp"])
+        #expect(WorktreeTaskAgentKind.codeBuddy.baseArgv == ["codebuddy"])
+        #expect(WorktreeTaskAgentKind.allCases.count == 9)
     }
 
     @Test func test_agentKind_displayNamesAreNonEmptyAndDistinct() {
@@ -136,6 +138,7 @@ struct WorktreeTaskPlannerTests {
         let expected: [WorktreeTaskAgentKind: [String]] = [
             .claudeCode: ["claude"], .codex: ["codex"], .openCode: ["opencode"],
             .hermes: ["hermes", "chat"], .grok: ["grok"], .pi: ["pi"], .momonga: ["momonga"],
+            .omp: ["omp"], .codeBuddy: ["codebuddy"],
         ]
         for kind in WorktreeTaskAgentKind.allCases {
             for prompt in ["", "  \n "] {
@@ -154,6 +157,7 @@ struct WorktreeTaskPlannerTests {
         let expected: [WorktreeTaskAgentKind: [String]] = [
             .claudeCode: ["claude", "--", "-x"], .codex: ["codex", "--", "-x"],
             .grok: ["grok", "--", "-x"], .pi: ["pi", "--", "-x"],
+            .omp: ["omp", "--", "-x"], .codeBuddy: ["codebuddy", "--", "-x"],
         ]
         for (kind, argv) in expected {
             #expect(WorktreeTaskPlanner.launchPlan(agent: kind, prompt: "-x").argv == argv, "kind \(kind.rawValue)")
@@ -177,7 +181,13 @@ struct WorktreeTaskPlannerTests {
     private let args = ["--model", "opus", "-x"]
 
     @Test func test_launchPlan_arguments_doubleDashKinds_terminatorBeforePrompt() {
-        for (kind, program) in [(WorktreeTaskAgentKind.claudeCode, "claude"), (.codex, "codex"), (.grok, "grok")] {
+        for (kind, program) in [
+            (WorktreeTaskAgentKind.claudeCode, "claude"),
+            (.codex, "codex"),
+            (.grok, "grok"),
+            (.omp, "omp"),
+            (.codeBuddy, "codebuddy"),
+        ] {
             #expect(WorktreeTaskPlanner.launchPlan(agent: kind, arguments: args, prompt: " fix it ").argv
                 == [program, "--model", "opus", "-x", "--", "fix it"], "\(kind.rawValue)")
         }
@@ -193,7 +203,14 @@ struct WorktreeTaskPlannerTests {
     }
 
     @Test func test_launchPlan_noArguments_plainPrompt_noTerminator() {
-        for (kind, program) in [(WorktreeTaskAgentKind.claudeCode, "claude"), (.codex, "codex"), (.grok, "grok"), (.pi, "pi")] {
+        for (kind, program) in [
+            (WorktreeTaskAgentKind.claudeCode, "claude"),
+            (.codex, "codex"),
+            (.grok, "grok"),
+            (.pi, "pi"),
+            (.omp, "omp"),
+            (.codeBuddy, "codebuddy"),
+        ] {
             #expect(WorktreeTaskPlanner.launchPlan(agent: kind, arguments: [], prompt: "fix it").argv
                 == [program, "fix it"], "\(kind.rawValue)")
         }
@@ -222,6 +239,7 @@ struct WorktreeTaskPlannerTests {
             .openCode: ["opencode", "-a", "b c"], .hermes: ["hermes", "chat", "-a", "b c"],
             .grok: ["grok", "-a", "b c"], .pi: ["pi", "-a", "b c"],
             .momonga: ["momonga", "-a", "b c"],
+            .omp: ["omp", "-a", "b c"], .codeBuddy: ["codebuddy", "-a", "b c"],
         ]
         for kind in WorktreeTaskAgentKind.allCases {
             #expect(WorktreeTaskPlanner.launchPlan(agent: kind, arguments: ["-a", "b c"], prompt: "  ").argv

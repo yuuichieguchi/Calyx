@@ -26,11 +26,32 @@ final class AgentIPCRowResolverTests: XCTestCase {
     }
 
     private func allSuccessConfig() -> IPCConfigResult {
-        IPCConfigResult(claudeCode: .success, codex: .success, openCode: .success, hermes: .success, grok: .success, momonga: .success)
+        IPCConfigResult(
+            claudeCode: .success,
+            codex: .success,
+            openCode: .success,
+            hermes: .success,
+            grok: .success,
+            momonga: .success,
+            omp: .success,
+            codeBuddy: .success,
+            dsh: .success
+        )
     }
 
     private func allSuccessHooks() -> AgentHooksResult {
-        AgentHooksResult(claudeCode: .success, codex: .success, openCode: .success, grok: .success, pi: .success, momonga: .success, antigravity: .success)
+        AgentHooksResult(
+            claudeCode: .success,
+            codex: .success,
+            openCode: .success,
+            grok: .success,
+            pi: .success,
+            momonga: .success,
+            antigravity: .success,
+            omp: .success,
+            codeBuddy: .success,
+            dsh: .success
+        )
     }
 
     // MARK: - Switch mirrors the setting, not any server state
@@ -97,7 +118,10 @@ final class AgentIPCRowResolverTests: XCTestCase {
             openCode: .success,
             hermes: .success,
             grok: .success,
-            momonga: .success
+            momonga: .success,
+            omp: .success,
+            codeBuddy: .success,
+            dsh: .success
         )
         let hooks = AgentHooksResult(
             claudeCode: .success,
@@ -106,7 +130,10 @@ final class AgentIPCRowResolverTests: XCTestCase {
             grok: .success,
             pi: .skipped(reason: "not installed"),
             momonga: .success,
-            antigravity: .success
+            antigravity: .success,
+            omp: .success,
+            codeBuddy: .success,
+            dsh: .success
         )
         let outcome = IPCActivationOutcome.enabled(
             IPCActivationReport(port: 41830, config: config, hooks: hooks, tokenRotated: false)
@@ -116,7 +143,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
 
         XCTAssertEqual(
             state.statusText,
-            "Running on port 41830 · 11 of 13 configured\n" +
+            "Running on port 41830 · 17 of 19 configured\n" +
             "✗ Codex config: The ~/.codex/ directory does not exist\n" +
             "– pi extension: not installed"
         )
@@ -149,7 +176,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
         let state = AgentIPCRowResolver.resolve(settingEnabled: true, inFlight: .none, lastActivation: .enable(outcome))
 
         XCTAssertTrue(state.statusText.hasPrefix("Running on port 41830 · no agents configured\n"))
-        XCTAssertEqual(state.statusText.components(separatedBy: "\n").count, 14, "one summary line plus 13 detail lines")
+        XCTAssertEqual(state.statusText.components(separatedBy: "\n").count, 20, "one summary line plus 19 detail lines")
     }
 
     // MARK: - Idle status: token rotated (J5, c4-spec-notes item 9)
@@ -180,7 +207,10 @@ final class AgentIPCRowResolverTests: XCTestCase {
             openCode: .success,
             hermes: .success,
             grok: .success,
-            momonga: .success
+            momonga: .success,
+            omp: .success,
+            codeBuddy: .success,
+            dsh: .success
         )
         let outcome = IPCActivationOutcome.enabled(
             IPCActivationReport(port: 41830, config: config, hooks: allSuccessHooks(), tokenRotated: true)
@@ -190,7 +220,7 @@ final class AgentIPCRowResolverTests: XCTestCase {
 
         XCTAssertEqual(
             state.statusText,
-            "Running on port 41830 · 12 of 13 configured\n" +
+            "Running on port 41830 · 18 of 19 configured\n" +
             "✗ Codex config: The ~/.codex/ directory does not exist\n" +
             tokenRenewedLine
         )

@@ -58,12 +58,19 @@ enum AgentToolSummary {
     /// `NotebookEdit` is deliberately NOT in this set -- Claude Code's
     /// actual PreToolUse schema for it is `tool_input.notebook_path`, a
     /// distinct key of its own (see `derive`'s own `NotebookEdit` case).
-    private static let filePathToolNames: Set<String> = ["Write", "Edit", "Read"]
+    private static let filePathToolNames: Set<String> = ["Write", "Edit", "MultiEdit", "Read"]
 
     /// Tool names whose summary is the string at `tool_input.command`:
-    /// Claude Code's and Codex's `Bash`, and Grok's own shell tool
+    /// Claude Code's / Codex's / CodeBuddy's `Bash`, Oh My Pi's and
+    /// DeepSeek Harness's `bash` / `pwsh`, and Grok's
     /// `run_terminal_command`.
-    private static let commandToolNames: Set<String> = ["Bash", "run_terminal_command"]
+    private static let commandToolNames: Set<String> = ["Bash", "bash", "pwsh", "run_terminal_command"]
+
+    /// Lowercase file tools used by Oh My Pi (`path`) and DeepSeek
+    /// Harness (`file_path`, or `path` for `str_replace_editor`).
+    private static let lowercaseFileToolNames: Set<String> = [
+        "write", "edit", "read", "read_image", "str_replace_editor",
+    ]
 
     /// What `readableArguments` writes between two `key: value` pairs.
     private static let pairSeparator = ", "
@@ -101,9 +108,19 @@ enum AgentToolSummary {
             return (toolInput["command"] as? String) ?? fallback()
         case _ where filePathToolNames.contains(toolName):
             return (toolInput["file_path"] as? String) ?? fallback()
+        case _ where lowercaseFileToolNames.contains(toolName):
+            return (toolInput["file_path"] as? String) ?? (toolInput["path"] as? String) ?? fallback()
+        case "ast_edit":
+            if let paths = toolInput["paths"] as? [String] {
+                let nonEmpty = paths.filter { !$0.isEmpty }
+                if !nonEmpty.isEmpty {
+                    return nonEmpty.joined(separator: ", ")
+                }
+            }
+            return fallback()
         case "NotebookEdit":
             return (toolInput["notebook_path"] as? String) ?? fallback()
-        case "WebFetch":
+        case "WebFetch", "web_fetch", "fetch":
             return (toolInput["url"] as? String) ?? fallback()
         case "run_command":
             // Google Antigravity's shell tool.

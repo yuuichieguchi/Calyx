@@ -7140,7 +7140,7 @@ class CalyxWindowController: NSWindowController, NSWindowDelegate {
         }
 
         guard !agentTabs.isEmpty else {
-            showIPCAlert(title: "No AI Agent", message: "No terminal tabs running Claude Code, Codex, OpenCode, Hermes, Grok, or MomongaCode found. Start an AI agent first.")
+            showIPCAlert(title: "No AI Agent", message: "No terminal tabs running Claude Code, Codex, OpenCode, Hermes, Grok, MomongaCode, Antigravity, Oh My Pi, or CodeBuddy Code found. Start an AI agent first.")
             return .failed
         }
 

@@ -396,6 +396,106 @@ final class ConfigEditingContractTests: XCTestCase {
         )
     }
 
+    private func ompConfigCheck(_ fixture: Fixture) -> ContractCheck {
+        roundTripCheck(
+            managerName: "OmpConfigManager",
+            fixture: fixture,
+            relativePath: "mcp.json",
+            enable: { root in
+                try OmpConfigManager.enableIPC(
+                    port: 41830,
+                    token: "contract-token",
+                    headersHelperPath: "/opt/calyx/bin/calyx-mcp-headers",
+                    configPath: root + "/mcp.json"
+                )
+            },
+            disable: { root in
+                try OmpConfigManager.disableIPC(configPath: root + "/mcp.json")
+            }
+        )
+    }
+
+    private func codeBuddyConfigCheck(_ fixture: Fixture) -> ContractCheck {
+        roundTripCheck(
+            managerName: "CodeBuddyConfigManager",
+            fixture: fixture,
+            relativePath: ".mcp.json",
+            enable: { root in
+                try CodeBuddyConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: root + "/.mcp.json")
+            },
+            disable: { root in
+                try CodeBuddyConfigManager.disableIPC(configPath: root + "/.mcp.json")
+            }
+        )
+    }
+
+    private func codeBuddyHooksConfigCheck(_ fixture: Fixture) -> ContractCheck {
+        roundTripCheck(
+            managerName: "CodeBuddyHooksConfigManager",
+            fixture: fixture,
+            relativePath: "settings.json",
+            fixtureMode: 0o644,
+            enable: { root in
+                try CodeBuddyHooksConfigManager.installHooks(
+                    scriptPath: "/opt/calyx/bin/calyx-agent-hook",
+                    approvalScriptPath: "/opt/calyx/bin/calyx-approval-hook",
+                    configPath: root + "/settings.json"
+                )
+            },
+            disable: { root in
+                try CodeBuddyHooksConfigManager.removeHooks(configPath: root + "/settings.json")
+            }
+        )
+    }
+
+    private let dshYamlFixtures: [Fixture] = [
+        Fixture(
+            label: "existing user patch list entry",
+            content: "- id: user-plugin\n  disabled: true\n"
+        ),
+        Fixture(
+            label: "PROFILE_PATCH_TEMPLATE empty array with comments",
+            content: "# Your patch layer for this dsh profile:\n[]\n"
+        ),
+        Fixture(
+            label: "CRLF line endings",
+            content: "- id: user-plugin\r\n  disabled: true\r\n"
+        ),
+        Fixture(
+            label: "no trailing newline",
+            content: "- id: user-plugin"
+        ),
+    ]
+
+    private func dshConfigCheck(_ fixture: Fixture) -> ContractCheck {
+        appendAtEOFRoundTripCheck(
+            managerName: "DshConfigManager",
+            fixture: fixture,
+            relativePath: "cordis.patch.yml",
+            enable: { root in
+                try DshConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: root + "/cordis.patch.yml")
+            },
+            disable: { root in
+                try DshConfigManager.disableIPC(configPath: root + "/cordis.patch.yml")
+            }
+        )
+    }
+
+    private func dshPluginCheck(_ fixture: Fixture) -> ContractCheck {
+        appendAtEOFRoundTripCheck(
+            managerName: "DshPluginManager",
+            fixture: fixture,
+            relativePath: "cordis.patch.yml",
+            fixtureMode: 0o644,
+            enable: { root in
+                try DshPluginManager.install(configDirectory: root)
+            },
+            disable: { root in
+                try DshPluginManager.remove(configDirectory: root)
+            }
+        )
+    }
+
     // MARK: - Group B-2 / TOML table checks
 
     /// Like `roundTripCheck`, but for the managers that insert Calyx's
@@ -855,6 +955,14 @@ final class ConfigEditingContractTests: XCTestCase {
             checks.append(claudeConfigCheck(fixture))
             checks.append(claudeHooksConfigCheck(fixture))
             checks.append(openCodeJSONCheck(fixture))
+            checks.append(ompConfigCheck(fixture))
+            checks.append(codeBuddyConfigCheck(fixture))
+            checks.append(codeBuddyHooksConfigCheck(fixture))
+        }
+
+        for fixture in dshYamlFixtures {
+            checks.append(dshConfigCheck(fixture))
+            checks.append(dshPluginCheck(fixture))
         }
 
         for fixture in tomlTableFixtures {
@@ -1009,6 +1117,12 @@ final class ConfigEditingContractTests: XCTestCase {
                 managerName: "PiExtensionManager",
                 install: { root in try PiExtensionManager.install(extensionsDirectory: root) },
                 remove: { root in try PiExtensionManager.remove(extensionsDirectory: root) },
+                installedRelativePath: "extensions/calyx.ts"
+            ),
+            GroupCCheck(
+                managerName: "OmpExtensionManager",
+                install: { root in try OmpExtensionManager.install(extensionsDirectory: root) },
+                remove: { root in try OmpExtensionManager.remove(extensionsDirectory: root) },
                 installedRelativePath: "extensions/calyx.ts"
             ),
         ]
@@ -1384,6 +1498,59 @@ final class ConfigEditingContractTests: XCTestCase {
                 enable: { root in _ = try PiExtensionManager.install(extensionsDirectory: root) },
                 disable: { root in try PiExtensionManager.remove(extensionsDirectory: root) },
                 isEnabled: { root in PiExtensionManager.isInstalled(extensionsDirectory: root) }
+            ),
+            DetectionBasicCheck(
+                managerName: "OmpConfigManager.isIPCEnabled",
+                enable: { root in
+                    try OmpConfigManager.enableIPC(
+                        port: 41830,
+                        token: "contract-token",
+                        headersHelperPath: "/opt/calyx/bin/calyx-mcp-headers",
+                        configPath: root + "/mcp.json"
+                    )
+                },
+                disable: { root in try OmpConfigManager.disableIPC(configPath: root + "/mcp.json") },
+                isEnabled: { root in OmpConfigManager.isIPCEnabled(configPath: root + "/mcp.json") }
+            ),
+            DetectionBasicCheck(
+                managerName: "OmpExtensionManager.isInstalled",
+                enable: { root in _ = try OmpExtensionManager.install(extensionsDirectory: root) },
+                disable: { root in try OmpExtensionManager.remove(extensionsDirectory: root) },
+                isEnabled: { root in OmpExtensionManager.isInstalled(extensionsDirectory: root) }
+            ),
+            DetectionBasicCheck(
+                managerName: "CodeBuddyConfigManager.isIPCEnabled",
+                enable: { root in
+                    try CodeBuddyConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: root + "/.mcp.json")
+                },
+                disable: { root in try CodeBuddyConfigManager.disableIPC(configPath: root + "/.mcp.json") },
+                isEnabled: { root in CodeBuddyConfigManager.isIPCEnabled(configPath: root + "/.mcp.json") }
+            ),
+            DetectionBasicCheck(
+                managerName: "CodeBuddyHooksConfigManager.areHooksInstalled",
+                enable: { root in
+                    try CodeBuddyHooksConfigManager.installHooks(
+                        scriptPath: "/opt/calyx/bin/calyx-agent-hook",
+                        approvalScriptPath: "/opt/calyx/bin/calyx-approval-hook",
+                        configPath: root + "/settings.json"
+                    )
+                },
+                disable: { root in try CodeBuddyHooksConfigManager.removeHooks(configPath: root + "/settings.json") },
+                isEnabled: { root in CodeBuddyHooksConfigManager.areHooksInstalled(configPath: root + "/settings.json") }
+            ),
+            DetectionBasicCheck(
+                managerName: "DshConfigManager.isIPCEnabled",
+                enable: { root in
+                    try DshConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: root + "/cordis.patch.yml")
+                },
+                disable: { root in try DshConfigManager.disableIPC(configPath: root + "/cordis.patch.yml") },
+                isEnabled: { root in DshConfigManager.isIPCEnabled(configPath: root + "/cordis.patch.yml") }
+            ),
+            DetectionBasicCheck(
+                managerName: "DshPluginManager.isInstalled",
+                enable: { root in try DshPluginManager.install(configDirectory: root) },
+                disable: { root in try DshPluginManager.remove(configDirectory: root) },
+                isEnabled: { root in DshPluginManager.isInstalled(configDirectory: root) }
             ),
             DetectionBasicCheck(
                 managerName: "ShellIntegrationInstaller.isInstalled",
@@ -2281,6 +2448,30 @@ final class ConfigEditingContractTests: XCTestCase {
                 stillContainsCalyxEntry: { content in content.contains("calyx-ipc") }
             ),
             DisablePreservesModeDescriptor(
+                managerName: "OmpConfigManager",
+                relativePath: "mcp.json",
+                unrelatedFixtureContent: "{\n  \"other\": true\n}\n",
+                enable: { path in try OmpConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: path) },
+                disable: { path in try OmpConfigManager.disableIPC(configPath: path) },
+                stillContainsCalyxEntry: { content in content.contains("calyx-ipc") }
+            ),
+            DisablePreservesModeDescriptor(
+                managerName: "CodeBuddyConfigManager",
+                relativePath: ".mcp.json",
+                unrelatedFixtureContent: "{\n  \"other\": true\n}\n",
+                enable: { path in try CodeBuddyConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: path) },
+                disable: { path in try CodeBuddyConfigManager.disableIPC(configPath: path) },
+                stillContainsCalyxEntry: { content in content.contains("calyx-ipc") }
+            ),
+            DisablePreservesModeDescriptor(
+                managerName: "DshConfigManager",
+                relativePath: "cordis.patch.yml",
+                unrelatedFixtureContent: "- id: other\n  disabled: true\n",
+                enable: { path in try DshConfigManager.enableIPC(port: 41830, token: "contract-token", configPath: path) },
+                disable: { path in try DshConfigManager.disableIPC(configPath: path) },
+                stillContainsCalyxEntry: { content in content.contains("calyx-ipc") }
+            ),
+            DisablePreservesModeDescriptor(
                 managerName: "OpenCodeConfigManager (opencode.json)",
                 relativePath: "opencode.json",
                 unrelatedFixtureContent: "{\n  \"other\": true\n}\n",
@@ -2387,6 +2578,33 @@ final class ConfigEditingContractTests: XCTestCase {
                 disable: { path in try HermesConfigManager.disableIPC(configPath: path) },
                 isIPCEnabled: { path in HermesConfigManager.isIPCEnabled(configPath: path) },
                 containsCalyxMCP: { content in content.contains("calyx-mcp:") }
+            ),
+            Descriptor(
+                managerName: "OmpConfigManager",
+                relativePath: "mcp.json",
+                seedContent: "{\n  \"otherKey\": \"value\"\n}\n",
+                enable: { path in try OmpConfigManager.enableIPC(port: 41830, token: "t", configPath: path) },
+                disable: { path in try OmpConfigManager.disableIPC(configPath: path) },
+                isIPCEnabled: { path in OmpConfigManager.isIPCEnabled(configPath: path) },
+                containsCalyxMCP: { content in content.contains("calyx-mcp") }
+            ),
+            Descriptor(
+                managerName: "CodeBuddyConfigManager",
+                relativePath: ".mcp.json",
+                seedContent: "{\n  \"otherKey\": \"value\"\n}\n",
+                enable: { path in try CodeBuddyConfigManager.enableIPC(port: 41830, token: "t", configPath: path) },
+                disable: { path in try CodeBuddyConfigManager.disableIPC(configPath: path) },
+                isIPCEnabled: { path in CodeBuddyConfigManager.isIPCEnabled(configPath: path) },
+                containsCalyxMCP: { content in content.contains("calyx-mcp") }
+            ),
+            Descriptor(
+                managerName: "DshConfigManager",
+                relativePath: "cordis.patch.yml",
+                seedContent: "- id: user-row\n  disabled: true\n",
+                enable: { path in try DshConfigManager.enableIPC(port: 41830, token: "t", configPath: path) },
+                disable: { path in try DshConfigManager.disableIPC(configPath: path) },
+                isIPCEnabled: { path in DshConfigManager.isIPCEnabled(configPath: path) },
+                containsCalyxMCP: { content in content.contains("- id: calyx-mcp") }
             ),
         ]
 

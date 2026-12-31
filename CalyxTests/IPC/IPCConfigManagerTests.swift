@@ -562,14 +562,21 @@ final class IPCConfigManagerTests: XCTestCase {
         XCTAssertEqual(result.issueMessages, ["MomongaCode config: boom"])
     }
 
-    func test_configResultAxes_endWithMomongaCodeConfig() {
+    func test_configResultAxes_orderIncludesAllNineAgents() {
         XCTAssertEqual(configResult().axes.map(\.name), [
-            "Claude Code config", "Codex config", "OpenCode config", "Hermes config", "Grok config", "MomongaCode config",
+            "Claude Code config", "Codex config", "OpenCode config", "Hermes config", "Grok config",
+            "MomongaCode config", "Oh My Pi config", "CodeBuddy Code config", "DeepSeek Harness config",
         ])
     }
 
     func test_configAnySucceeded_onlyMomonga_isTrue() {
         XCTAssertTrue(configResult(momonga: .success).anySucceeded)
+    }
+
+    func test_configAnySucceeded_onlyOmpCodeBuddyOrDsh_isTrue() {
+        XCTAssertTrue(configResult(omp: .success).anySucceeded)
+        XCTAssertTrue(configResult(codeBuddy: .success).anySucceeded)
+        XCTAssertTrue(configResult(dsh: .success).anySucceeded)
     }
 
     func test_hooksIssueMessages_momongaFailure_isLabelledMomongaCodeHooks() {
@@ -578,10 +585,10 @@ final class IPCConfigManagerTests: XCTestCase {
         XCTAssertEqual(result.issueMessages, ["MomongaCode hooks: boom"])
     }
 
-    func test_hooksResultAxes_endWithMomongaCodeHooks() {
+    func test_hooksResultAxes_orderIncludesAllTenAgents() {
         XCTAssertEqual(hooksResult().axes.map(\.name), [
             "Claude Code hooks", "Codex hooks", "OpenCode plugin", "Grok hooks", "pi extension", "MomongaCode hooks",
-            "Antigravity hooks",
+            "Antigravity hooks", "Oh My Pi extension", "CodeBuddy Code hooks", "DeepSeek Harness plugin",
         ])
     }
 
@@ -595,8 +602,21 @@ final class IPCConfigManagerTests: XCTestCase {
         XCTAssertTrue(hooksResult(antigravity: .success).anySucceeded)
     }
 
-    func test_hooksResultAxes_lastAxisIsAntigravityHooks() {
-        XCTAssertEqual(hooksResult().axes.last?.name, "Antigravity hooks")
+    func test_hooksAnySucceeded_onlyOmpCodeBuddyOrDsh_isTrue() {
+        XCTAssertTrue(hooksResult(omp: .success).anySucceeded)
+        XCTAssertTrue(hooksResult(codeBuddy: .success).anySucceeded)
+        XCTAssertTrue(hooksResult(dsh: .success).anySucceeded)
+    }
+
+    func test_hooksIssueMessages_ompCodeBuddyAndDshFailures_useExpectedLabels() {
+        let err = NSError(domain: "test", code: 43, userInfo: [NSLocalizedDescriptionKey: "boom"])
+        XCTAssertEqual(hooksResult(omp: .failed(err)).issueMessages, ["Oh My Pi extension: boom"])
+        XCTAssertEqual(hooksResult(codeBuddy: .failed(err)).issueMessages, ["CodeBuddy Code hooks: boom"])
+        XCTAssertEqual(hooksResult(dsh: .failed(err)).issueMessages, ["DeepSeek Harness plugin: boom"])
+    }
+
+    func test_hooksResultAxes_lastAxisIsDeepSeekHarnessPlugin() {
+        XCTAssertEqual(hooksResult().axes.last?.name, "DeepSeek Harness plugin")
     }
 
     func test_hooksAnySucceeded_onlyMomonga_isTrue() {
